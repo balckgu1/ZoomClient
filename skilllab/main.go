@@ -46,8 +46,8 @@ var uiFS embed.FS
 const maxRequestBody = 1 << 20 // 1MB
 
 var (
-	flagAddr      = flag.String("addr", "127.0.0.1:19490", "监听地址（仅回环地址）")
-	flagSkillsDir = flag.String("skills", "./.skills", "skill 根目录")
+	flagAddr      = flag.String("addr", "127.0.0.1:19490", "监听地址")
+	flagSkillsDir = flag.String("skills", "./.agents/skills", "skill 根目录")
 )
 
 // absSkillsDir skill 根目录的绝对路径，会被 safeSkillPath 用来做路径逃逸校验。
@@ -410,10 +410,12 @@ func loadInventory(root string) (*skills.SkillRegistry, []skillInfo, int, error)
 // 返回结果 map 与解析后的 manifest，并把过程写入 logs。
 func staticAnalyze(in skillInput, logs *logBuf) (map[string]any, skills.SkillManifest) {
 	manifest := skills.SkillManifest{
-		Name:          in.Name,
-		Description:   in.Description,
-		Version:       "0.0.1-lab",
-		Author:        "skilllab",
+		Name:        in.Name,
+		Description: in.Description,
+		Metadata: map[string]string{
+			"version": "0.0.1-lab",
+			"author":  "skilllab",
+		},
 		Compatibility: "any",
 	}
 

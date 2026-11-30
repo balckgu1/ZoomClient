@@ -13,7 +13,7 @@ import (
 )
 
 // maxDescriptionLen description 进入 system prompt 的最大长度（按 rune 计）。
-const maxDescriptionLen = 200
+const maxDescriptionLen = 1024
 
 // sanitizeDescription 净化 description：
 func sanitizeDescription(desc string) string {
@@ -29,35 +29,41 @@ func sanitizeDescription(desc string) string {
 
 // SkillRegistry skills 注册表
 type SkillRegistry struct {
-	skillsDir string                    // skills 存放路径
-	skills    map[string]*SkillDocument // skill的完整内容映射
+	dirs   []string                  // skills 存放路径（支持多来源，后者覆盖前者）
+	skills map[string]*SkillDocument // skill的完整内容映射
 }
 
-// NewRegistry 扫描 skillsDir 下所有 SKILL.md 并构建 SkillRegistry
+// NewSkillRegistry 扫描单个 skillsDir 并构建 SkillRegistry。
 func NewSkillRegistry(skillsDir string) (*SkillRegistry, error) {
+	return NewSkillRegistryMulti([]string{skillsDir})
+}
+
+// NewSkillRegistryMulti 按顺序扫描多个 skillsDir 并合并为同一注册表。
+func NewSkillRegistryMulti(skillsDirs []string) (*SkillRegistry, error) {
 	reg := &SkillRegistry{
-		skillsDir: skillsDir,
-		skills:    make(map[string]*SkillDocument),
+		skills: make(map[string]*SkillDocument),
 	}
-	// 目录不存在或为空时不视为错误，返回空注册表
-	if skillsDir == "" {
-		return reg, nil
-	}
-	if _, err := os.Stat(skillsDir); err != nil {
-		if os.IsNotExist(err) {
-			return reg, nil
+	for _, dir := range skillsDirs {
+		if dir == "" {
+			continue
 		}
-		return nil, err
-	}
-	if err := reg.loadAll(); err != nil {
-		return nil, err
+		if _, err := os.Stat(dir); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, err
+		}
+		reg.dirs = append(reg.dirs, dir)
+		if err := reg.loadDir(dir); err != nil {
+			return nil, err
+		}
 	}
 	return reg, nil
 }
 
-// loadAll 遍历 skillsDir 目录，递归加载所有 SKILL.md 文件到 SkillRegistry
-func (r *SkillRegistry) loadAll() error {
-	return filepath.WalkDir(r.skillsDir, r.walkFunc)
+// loadDir 遍历单个 skillsDir 目录，递归加载所有 SKILL.md 文件到 SkillRegistry。
+func (r *SkillRegistry) loadDir(dir string) error {
+	return filepath.WalkDir(dir, r.walkFunc)
 }
 
 // walkFunc 处理单个路径节点
@@ -141,23 +147,44 @@ func (r *SkillRegistry) parseSkillFile(path string) (*SkillDocument, error) {
 		name = filepath.Base(filepath.Dir(path))
 	}
 	doc := &SkillDocument{
-		Manifest: SkillManifest{
-			Name:          name,
-			Description:   skillMeta.Description,
-			Version:       skillMeta.Version,
-			Author:        skillMeta.Author,
-			Compatibility: skillMeta.Compatibility,
-		},
-		Body: body,
-		Path: path,
+		Manifest: skillMeta,
+		Body:     body,
+		Path:     path,
 	}
+	doc.Manifest.Name = name
 	doc.VetFlags = vetSkill(doc.Manifest, doc.Body)
 
-	// 名称校验
+	// description 为规范必填项：缺失按 block 拒绝注册——
+	// 没有描述的 skill 在目录里等于「隐形」，模型无从判断何时加载它。
+	if strings.TrimSpace(doc.Manifest.Description) == "" {
+		doc.VetFlags = append(doc.VetFlags, RedFlag{
+			Severity: FlagBlock,
+			Reason:   "缺少必填字段 description",
+			Source:   "description",
+		})
+	}
+
+	// 名称安全校验（安全）：不合法直接拒绝注册。
 	if nameErr := validateSkillName(name); nameErr != nil {
 		doc.VetFlags = append(doc.VetFlags, RedFlag{
 			Severity: FlagBlock,
 			Reason:   "非法 skill 名称: " + nameErr.Error(),
+			Source:   "name",
+		})
+	} else if specErr := validateSkillNameSpec(name); specErr != nil {
+		// 名称规范校验（合规）：仅提示，不阻断——中文/大写等是安全但非规范的写法。
+		doc.VetFlags = append(doc.VetFlags, RedFlag{
+			Severity: FlagInfo,
+			Reason:   "名称不符合 Agent Skills 规范: " + specErr.Error(),
+			Source:   "name",
+		})
+	}
+
+	// 目录名应与 name 一致（规范要求）；不一致只提示，便于排查拷贝后未改名的情况。
+	if dirName := filepath.Base(filepath.Dir(path)); dirName != name {
+		doc.VetFlags = append(doc.VetFlags, RedFlag{
+			Severity: FlagInfo,
+			Reason:   fmt.Sprintf("name %q 与目录名 %q 不一致（规范要求同名）", name, dirName),
 			Source:   "name",
 		})
 	}
@@ -176,16 +203,18 @@ func (r *SkillRegistry) Names() []string {
 	return names
 }
 
-// Manifests 按名称排序返回全部 skill 的元信息副本。
+// Manifests 按名称排序返回全部 skill 的元信息副本（不含正文），供 /api/skills 使用。
 //
-// 只暴露 frontmatter 级别的展示字段，不含正文，供 Web 端 /api/skills
-// 构建斜杠菜单使用；返回值是拷贝，调用方修改不会影响注册表内部状态。
+// 返回值是拷贝：metadata 做浅拷贝，调用方修改不会影响注册表内部状态。
+// version/author 按规范位于 metadata 下，前端读 manifest.metadata.version 即可。
 func (r *SkillRegistry) Manifests() []SkillManifest {
 	names := r.Names()
 	out := make([]SkillManifest, 0, len(names))
 	for _, name := range names {
 		if doc, ok := r.skills[name]; ok {
-			out = append(out, doc.Manifest)
+			m := doc.Manifest
+			m.Metadata = m.Metadata.clone()
+			out = append(out, m)
 		}
 	}
 	return out

@@ -9,6 +9,34 @@ import (
 
 const maxSkillNameLen = 64
 
+// validateSkillNameSpec 按 Agent Skills 开放标准校验 name 字段。
+//
+// 规范要求：1–64 字符，仅小写字母/数字/连字符（a-z 0-9 -），首尾不得为连字符，且不得出现连续连字符。
+func validateSkillNameSpec(name string) error {
+	if name == "" {
+		return fmt.Errorf("name 为空")
+	}
+	if n := utf8.RuneCountInString(name); n > maxSkillNameLen {
+		return fmt.Errorf("name 超长（%d > %d）", n, maxSkillNameLen)
+	}
+	if strings.HasPrefix(name, "-") || strings.HasSuffix(name, "-") {
+		return fmt.Errorf("name 首尾不能是连字符")
+	}
+	if strings.Contains(name, "--") {
+		return fmt.Errorf("name 不能含连续连字符 \"--\"")
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= '0' && r <= '9':
+		case r == '-':
+		default:
+			return fmt.Errorf("name 含非规范字符 %q（规范仅允许小写字母/数字/连字符）", r)
+		}
+	}
+	return nil
+}
+
 // validateSkillName 校验 skill 的name 是否可以安全地进入 system prompt 目录段。
 func validateSkillName(name string) error {
 	if name == "" {

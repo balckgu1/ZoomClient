@@ -31,13 +31,13 @@ export const WEB_COMMANDS: SlashItem[] = [
 ];
 
 // skillsToSlashItems 把后端技能目录转换为扩展框条目。
-// meta 放版本号，没有版本信息时留空，避免界面上出现 "undefined"。
+// meta 放版本号（规范写在 metadata.version 下），没有时留空，避免界面上出现 "undefined"。
 export function skillsToSlashItems(skills: SkillMeta[]): SlashItem[] {
   return skills.map((s) => ({
     kind: "skill",
     name: s.name,
     hint: s.description || "暂无说明",
-    meta: s.version || "",
+    meta: s.metadata?.version ?? "",
   }));
 }
 

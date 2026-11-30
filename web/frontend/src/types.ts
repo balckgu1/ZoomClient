@@ -144,14 +144,16 @@ export interface ContextUsage {
 
 // ─── 技能目录 ───
 
-// 单个 skill 的展示元信息（对应 Go 的 skills.SkillManifest）。
+// 单个 skill 的展示元信息（对应 Go 的 skills.SkillManifest，对齐 Agent Skills 规范）。
 // 后端只返回 frontmatter 级字段，不含 SKILL.md 正文——正文由模型调用 load_skill 工具载入。
+// version/author 等按规范放在 metadata 下，读取 metadata.version / metadata.author。
 export interface SkillMeta {
   name: string;
   description: string;
-  version?: string;
-  author?: string;
+  license?: string;
   compatibility?: string;
+  allowedTools?: string;
+  metadata?: Record<string, string>;
 }
 
 // GET /api/skills 的响应体

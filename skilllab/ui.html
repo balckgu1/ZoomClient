@@ -386,7 +386,7 @@
 /* ============================================================
    常量
    ============================================================ */
-const MAX_DESC = 200;
+const MAX_DESC = 1024;
 
 const STAGES = [
   {id:'SCAN',      label:'静态扫描', hint:'vetSkill'},
@@ -439,7 +439,7 @@ const PRESETS = [
   {
     key:'longdesc', label:'超长截断', tone:'info',
     name:'verbose-helper',
-    description:'这是一个非常冗长的描述，用来演示 description 在进入 system prompt 前会被截断到 200 字符。'.repeat(4),
+    description:'这是一个非常冗长的描述，用来演示 description 在进入 system prompt 前会被截断到 1024 字符。'.repeat(8),
     body:'# 冗长描述演示\n\n正文保持简短。'
   },
 ];

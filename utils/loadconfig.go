@@ -68,8 +68,24 @@ type SubagentConfig struct {
 	Temperature             float64 `mapstructure:"temperature"`
 }
 
+// SkillsConfig skills 配置。
+// Dir 为单个技能目录（兼容旧配置）；Dirs 为多来源目录列表，
+// 按顺序加载、后者覆盖前者同名 skill，用于「个人级 + 项目级」布局。
+// 两者同时配置时 Dirs 优先。
 type SkillsConfig struct {
-	Dir string `mapstructure:"dir"`
+	Dir  string   `mapstructure:"dir"`
+	Dirs []string `mapstructure:"dirs"`
+}
+
+// ResolveDirs 返回实际要扫描的技能目录列表：优先 Dirs，否则退回单个 Dir。
+func (c SkillsConfig) ResolveDirs() []string {
+	if len(c.Dirs) > 0 {
+		return c.Dirs
+	}
+	if c.Dir != "" {
+		return []string{c.Dir}
+	}
+	return nil
 }
 
 type MemoryConfig struct {

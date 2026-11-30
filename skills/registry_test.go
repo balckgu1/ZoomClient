@@ -21,8 +21,7 @@ func TestParseFrontmatter(t *testing.T) {
 			raw:  "---\nname: code-review\ndescription: Review checklist\ncompatibility: python 3.10+\nauthor: test\nversion: v1.0\n---\n# Body\nhello\n",
 			wantMeta: SkillManifest{
 				Name: "code-review", Description: "Review checklist",
-				Compatibility: "python 3.10+", Version: "v1.0",
-				Author: "test",
+				Compatibility: "python 3.10+",
 			},
 			wantBody: "# Body\nhello\n",
 			wantErr:  false,
@@ -33,7 +32,6 @@ func TestParseFrontmatter(t *testing.T) {
 			wantMeta: SkillManifest{
 				Name:        "code-review",
 				Description: "Line one\nLine two: with colon\n\"Quoted line\"\n",
-				Author:      "test", Version: "v1.0",
 			},
 			wantBody: "Body here",
 			wantErr:  false,
@@ -62,7 +60,6 @@ func TestParseFrontmatter(t *testing.T) {
 			raw:  "---\r\nname: crlf-test\r\ndescription: Windows style\r\nauthor: win\r\nversion: \"2.0\"\r\n---\r\nCRLF Body\r\n",
 			wantMeta: SkillManifest{
 				Name: "crlf-test", Description: "Windows style",
-				Author: "win", Version: "2.0",
 			},
 			wantBody: "CRLF Body\n",
 			wantErr:  false,
@@ -72,7 +69,6 @@ func TestParseFrontmatter(t *testing.T) {
 			raw:  "---\nname: \"tool: special\"\ndescription: 'it''s a \"complex\" value'\nauthor: dev\nversion: v1\n---\nBody",
 			wantMeta: SkillManifest{
 				Name: "tool: special", Description: "it's a \"complex\" value",
-				Author: "dev", Version: "v1",
 			},
 			wantBody: "Body",
 			wantErr:  false,

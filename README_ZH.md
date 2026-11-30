@@ -342,20 +342,30 @@ go run . -m openai -mode web     # 旧写法等价：go run . -m openai -web
 
 ### 📖 使用 Skills
 
-将技能放到 `config.yaml` 中 `skills.dir` 指定的目录（默认 `./.skills/`）。技能会被递归发现，每个技能一个子目录，内含带 YAML frontmatter 的 `SKILL.md`：
+Skill 格式对齐 [Agent Skills 开放标准](https://agentskills.io/specification)：一个目录一个技能，内含带 YAML frontmatter 的 `SKILL.md`，`name` 与 `description` 为必填字段：
 
 ```markdown
 ---
 name: your-skill-name
-description: 一句话描述该技能用途
+description: 一句话说明技能做什么、何时使用（上限 1024 字符）
+license: Apache-2.0          # 可选
+compatibility: Requires Python 3.10+  # 可选，环境要求
+metadata:                    # 可选，任意字符串键值对
+  author: your-name
+  version: "1.0"
+allowed-tools: Bash(git:*) Read       # 可选，预授权工具（实验性）
 ---
 
 # 正文
 
-详细的操作步骤或 playbook...
+详细的操作步骤或 playbook... 可在同目录放 scripts/ references/ assets/ 供按需引用。
 ```
 
-启动后模型只看到技能目录清单，完整正文通过 `load_skill` 按需加载。命中安全红旗的技能会被拒绝加载，或在正文前附带「不可信」声明。
+启动后模型只看到技能目录清单，完整正文通过 `load_skill` 按需加载。命中的安全红旗会导致拒绝加载，或在正文前附带「不可信」声明。
+
+- **多来源目录**：`skills.dirs` 可配置多个目录（如个人级 + 项目级），按顺序加载、后者覆盖前者同名 skill；配置后优先于 `skills.dir`。
+- **规范兼容性**：`name` 不符合规范（如含大写/中文）或与目录名不一致时，只记 info 级提示、不阻断加载；`description` 缺失则拒绝注册。
+- 兼容存量写法：顶层 `version` / `author` 仍可解析，新文件建议写入 `metadata` 下。
 
 ### 🧬 使用子智能体
 

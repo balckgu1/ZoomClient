@@ -7,20 +7,23 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// parseFrontmatter 解析 SKILL.md 文本
-// 支持格式：
+// parseFrontmatter 解析 SKILL.md 文本，返回元信息与正文。
+// 支持 Agent Skills 标准格式（name / description 必填，其余可选）：
 //
-//		---
-//		name: code-review
-//		description: Checklist for reviewing code changes
-//	    version: "v1.0"
-//		author: your-name
-//		compatibility: Python 3.10+
-//		---
-//		# content
-//		...
+//	---
+//	name: code-review
+//	description: Checklist for reviewing code changes
+//	license: Apache-2.0
+//	compatibility: Requires Python 3.10+
+//	metadata:
+//	  author: your-name
+//	  version: "1.0"
+//	allowed-tools: Bash(git:*) Read
+//	---
+//	# content
+//	...
 //
-// 若不存在 frontmatter，返回零值 manifest 和原文 body
+// 若不存在有效 frontmatter，返回零值 manifest 和原文 body。
 func parseFrontmatter(raw string) (SkillManifest, string, error) {
 	var manifest SkillManifest
 
@@ -42,7 +45,6 @@ func parseFrontmatter(raw string) (SkillManifest, string, error) {
 	yamlContent := rest[:endIdx]
 	body := strings.TrimLeft(rest[endIdx+len("\n---"):], "\n")
 
-	// 使用标准库解析
 	if err := yaml.Unmarshal([]byte(yamlContent), &manifest); err != nil {
 		return manifest, "", fmt.Errorf("failed to parse frontmatter: %w", err)
 	}

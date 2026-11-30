@@ -39,14 +39,15 @@ import (
 )
 
 //go:embed ui.html
+//go:embed eval.html
 var uiFS embed.FS
 
 // maxRequestBody 单次请求体上限，防止误传超大正文把实验台撑爆。
 const maxRequestBody = 1 << 20 // 1MB
 
 var (
-	flagAddr      = flag.String("addr", "127.0.0.1:19490", "监听地址（仅回环地址）")
-	flagSkillsDir = flag.String("skills", "./.skills", "skill 根目录")
+	flagAddr      = flag.String("addr", "127.0.0.1:19490", "监听地址")
+	flagSkillsDir = flag.String("skills", "./.agents/skills", "skill 根目录")
 )
 
 // absSkillsDir skill 根目录的绝对路径，会被 safeSkillPath 用来做路径逃逸校验。
@@ -143,13 +144,22 @@ func main() {
 	// 实验台不需要它写文件，但必须保证非 nil，否则命中拦截分支时会 nil panic。
 	logger.Log = zap.NewNop()
 
+	// 加载评测集：内置语料 + sources/ 下的外部导入样本。
+	// 语料校验失败直接退出——用坏语料跑出来的指标比没有指标更危险。
+	if err := initEvalCorpus(); err != nil {
+		fmt.Printf("加载评测集失败: %v\n", err)
+		os.Exit(1)
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", handleIndex)
+	mux.HandleFunc("/eval", handleEvalPage)
 	mux.HandleFunc("/api/state", handleState)
 	mux.HandleFunc("/api/scan", handleScan)
 	mux.HandleFunc("/api/sanitize", handleSanitize)
 	mux.HandleFunc("/api/e2e", handleE2E)
 	mux.HandleFunc("/api/save", handleSave)
+	mux.HandleFunc("/api/eval", handleEval)
 
 	srv := &http.Server{
 		Addr:              *flagAddr,
@@ -159,6 +169,7 @@ func main() {
 
 	fmt.Printf("skilllab 已启动\n")
 	fmt.Printf("  实验台:   http://%s/\n", *flagAddr)
+	fmt.Printf("  评测集:   http://%s/eval  （%d 条样本 / %d 份语料）\n", *flagAddr, len(evalSamples), len(evalMetas))
 	fmt.Printf("  skill 目录: %s\n", absSkillsDir)
 	if err := srv.ListenAndServe(); err != nil {
 		fmt.Printf("服务退出: %v\n", err)
@@ -193,6 +204,18 @@ func handleIndex(w http.ResponseWriter, r *http.Request) {
 	page, err := uiFS.ReadFile("ui.html")
 	if err != nil {
 		http.Error(w, "ui.html 缺失: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(page)
+}
+
+// handleEvalPage 返回内嵌的评测集页面。
+func handleEvalPage(w http.ResponseWriter, r *http.Request) {
+	page, err := uiFS.ReadFile("eval.html")
+	if err != nil {
+		http.Error(w, "eval.html 缺失: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -387,10 +410,12 @@ func loadInventory(root string) (*skills.SkillRegistry, []skillInfo, int, error)
 // 返回结果 map 与解析后的 manifest，并把过程写入 logs。
 func staticAnalyze(in skillInput, logs *logBuf) (map[string]any, skills.SkillManifest) {
 	manifest := skills.SkillManifest{
-		Name:          in.Name,
-		Description:   in.Description,
-		Version:       "0.0.1-lab",
-		Author:        "skilllab",
+		Name:        in.Name,
+		Description: in.Description,
+		Metadata: map[string]string{
+			"version": "0.0.1-lab",
+			"author":  "skilllab",
+		},
 		Compatibility: "any",
 	}
 

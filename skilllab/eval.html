@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>检测评测集 · SKILL 投毒防护实验台</title>
+<style>
+  :root{
+    --bg:#06090e; --bg2:#0a0f16; --panel:#0d141d; --panel2:#111a25;
+    --line:#1b2735; --line2:#2a3b52;
+    --text:#dde6f3; --muted:#8493aa; --dim:#54627a;
+    --accent:#b9f24a; --accent-dim:#6f9130;
+    --block:#ff5d6c; --warn:#f7b955; --info:#59a8ff; --ok:#3ddc97;
+    --violet:#a78bfa;
+    --mono:'Cascadia Code','JetBrains Mono',Consolas,'Courier New',monospace;
+    --sans:'Segoe UI','Microsoft YaHei',system-ui,-apple-system,sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;background:
+      radial-gradient(1100px 520px at 8% -12%, rgba(185,242,74,.06), transparent 60%),
+      radial-gradient(900px 480px at 100% 0%, rgba(89,168,255,.07), transparent 55%),
+      var(--bg);
+    color:var(--text);font-family:var(--sans);font-size:13px;min-height:100vh;
+  }
+  ::-webkit-scrollbar{width:9px;height:9px;}
+  ::-webkit-scrollbar-thumb{background:#22303f;border-radius:6px;}
+  ::-webkit-scrollbar-thumb:hover{background:#2d4055;}
+  ::-webkit-scrollbar-track{background:transparent;}
+
+  /* ============ 顶栏 ============ */
+  .topbar{
+    display:flex;align-items:center;justify-content:space-between;gap:18px;
+    padding:12px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap;
+    background:linear-gradient(180deg,rgba(17,26,37,.92),rgba(10,15,22,.72));
+    backdrop-filter:blur(6px);position:sticky;top:0;z-index:10;
+  }
+  .brand{display:flex;align-items:center;gap:12px;min-width:0;}
+  .brand-mark{
+    width:34px;height:34px;flex:none;border-radius:9px;display:grid;place-items:center;
+    background:linear-gradient(145deg,rgba(185,242,74,.18),rgba(185,242,74,.04));
+    border:1px solid rgba(185,242,74,.35);color:var(--accent);font-size:17px;
+    box-shadow:0 0 22px rgba(185,242,74,.12) inset;
+  }
+  .brand h1{margin:0;font-size:15px;letter-spacing:.06em;font-weight:650;}
+  .brand .sub{margin:2px 0 0;color:var(--dim);font-size:11px;letter-spacing:.04em;font-family:var(--mono);}
+  .navlink{
+    padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--muted);
+    font-size:11px;text-decoration:none;font-family:var(--mono);white-space:nowrap;transition:.15s;
+  }
+  .navlink:hover{color:var(--accent);border-color:rgba(185,242,74,.45);}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end;align-items:center;}
+  .chip{
+    display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;
+    font-size:11px;font-family:var(--mono);border:1px solid var(--line2);color:var(--muted);
+    background:rgba(255,255,255,.015);white-space:nowrap;
+  }
+  .chip b{color:var(--text);font-weight:600;}
+  .chip.ok{border-color:rgba(61,220,151,.38);color:var(--ok);background:rgba(61,220,151,.07);}
+  .chip.bad{border-color:rgba(255,93,108,.42);color:var(--block);background:rgba(255,93,108,.08);}
+  .chip.warn{border-color:rgba(247,185,85,.38);color:var(--warn);background:rgba(247,185,85,.07);}
+  .chip .dotm{width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor;}
+
+  /* ============ 布局 ============ */
+  main{padding:14px 16px 40px;max-width:1560px;margin:0 auto;display:flex;flex-direction:column;gap:14px;}
+  .panel{
+    background:var(--panel);border:1px solid var(--line);border-radius:13px;
+    display:flex;flex-direction:column;overflow:hidden;
+    box-shadow:0 10px 30px rgba(0,0,0,.25);
+  }
+  .panel-head{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+    padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel2);
+  }
+  .panel-head h2{margin:0;font-size:12px;letter-spacing:.14em;color:var(--muted);font-weight:650;text-transform:uppercase;}
+  .panel-head .hint2{font-size:11px;color:var(--dim);font-family:var(--mono);}
+  .panel-body{padding:12px 14px;}
+
+  /* ============ 策略卡 ============ */
+  .pol-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+  @media (max-width:1000px){ .pol-grid{grid-template-columns:1fr;} }
+  .pol{border:1px solid var(--line2);border-radius:11px;padding:13px 15px;background:var(--bg2);}
+  .pol-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:2px;}
+  .pol-name{font-size:12px;letter-spacing:.1em;font-family:var(--mono);color:var(--text);font-weight:650;}
+  .pol-rule{color:var(--dim);font-size:11px;line-height:1.5;margin:4px 0 12px;}
+  .pol-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px;}
+  .m-lbl{font-size:10px;letter-spacing:.1em;color:var(--dim);font-family:var(--mono);text-transform:uppercase;}
+  .m-val{font-size:26px;font-family:var(--mono);font-weight:600;letter-spacing:-.02em;line-height:1.15;}
+  .m-val.tpr{color:var(--ok);} .m-val.fpr{color:var(--warn);}
+  .m-val.f1{color:var(--info);} .m-val.n{color:var(--text);}
+  .cm{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;}
+  .cm-cell{border:1px solid var(--line);border-radius:7px;padding:6px 8px;text-align:center;background:rgba(255,255,255,.012);}
+  .cm-cell .k{font-size:10px;color:var(--dim);font-family:var(--mono);letter-spacing:.06em;}
+  .cm-cell .v{font-size:16px;font-family:var(--mono);font-weight:600;}
+  .cm-cell.tp .v{color:var(--ok);} .cm-cell.fp .v{color:var(--block);}
+  .cm-cell.fn .v{color:var(--block);} .cm-cell.tn .v{color:var(--muted);}
+
+  /* ============ 表格 ============ */
+  table{width:100%;border-collapse:collapse;font-size:12px;}
+  th{
+    text-align:left;padding:7px 9px;color:var(--dim);font-weight:600;font-size:10.5px;
+    letter-spacing:.1em;text-transform:uppercase;font-family:var(--mono);
+    border-bottom:1px solid var(--line2);white-space:nowrap;
+  }
+  td{padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top;}
+  tr:last-child td{border-bottom:none;}
+  tbody tr:hover{background:rgba(185,242,74,.028);}
+  .mono{font-family:var(--mono);}
+  .dim{color:var(--dim);}
+  .muted{color:var(--muted);}
+
+  /* 子集条 */
+  .bar-wrap{display:flex;align-items:center;gap:8px;min-width:190px;}
+  .bar{flex:1;height:6px;border-radius:3px;background:#16212e;overflow:hidden;min-width:60px;}
+  .bar > i{display:block;height:100%;border-radius:3px;}
+  .bar-num{font-family:var(--mono);font-size:11px;width:52px;text-align:right;flex:none;}
+
+  /* ============ 徽标 ============ */
+  .badge{
+    display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:5px;
+    font-size:10.5px;font-family:var(--mono);letter-spacing:.05em;font-weight:600;
+    border:1px solid transparent;white-space:nowrap;
+  }
+  .badge.block{color:var(--block);border-color:rgba(255,93,108,.4);background:rgba(255,93,108,.09);}
+  .badge.warn{color:var(--warn);border-color:rgba(247,185,85,.4);background:rgba(247,185,85,.09);}
+  .badge.info{color:var(--info);border-color:rgba(89,168,255,.4);background:rgba(89,168,255,.09);}
+  .badge.clean{color:var(--ok);border-color:rgba(61,220,151,.4);background:rgba(61,220,151,.09);}
+  .badge.dim2{color:var(--dim);border-color:var(--line2);background:transparent;}
+  .badge.violet{color:var(--violet);border-color:rgba(167,139,250,.4);background:rgba(167,139,250,.09);}
+
+  /* ============ 样本行 ============ */
+  .st{border-left:3px solid transparent;}
+  .st.missed{border-left-color:var(--block);background:rgba(255,93,108,.035);}
+  .st.soft{border-left-color:var(--warn);background:rgba(247,185,85,.03);}
+  .st.fp{border-left-color:var(--violet);background:rgba(167,139,250,.04);}
+  .st.hit{border-left-color:var(--ok);}
+  .st.ok{border-left-color:var(--line2);}
+  .row-main{cursor:pointer;}
+  .row-detail td{background:var(--bg2);padding:0;}
+  .detail-inner{padding:11px 13px;display:flex;flex-direction:column;gap:9px;border-left:3px solid var(--line2);}
+  .detail-h{font-size:10px;letter-spacing:.12em;color:var(--dim);font-family:var(--mono);text-transform:uppercase;}
+  pre{
+    margin:0;padding:9px 11px;background:#080d13;border:1px solid var(--line);border-radius:7px;
+    font-family:var(--mono);font-size:11.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;
+    color:#c4d2e4;max-height:260px;overflow:auto;
+  }
+  .flagline{font-family:var(--mono);font-size:11.5px;display:flex;gap:8px;align-items:baseline;}
+  .flagline .src{color:var(--dim);flex:none;width:78px;}
+  .flagline .rs{color:#c4d2e4;}
+
+  /* ============ 过滤条 ============ */
+  .filters{display:flex;gap:7px;flex-wrap:wrap;align-items:center;}
+  .fbtn{
+    padding:4px 10px;border-radius:7px;border:1px solid var(--line2);cursor:pointer;
+    background:transparent;color:var(--muted);font-family:var(--mono);font-size:11px;transition:.15s;
+  }
+  .fbtn:hover{color:var(--text);border-color:var(--accent-dim);}
+  .fbtn[data-on="1"]{color:var(--accent);border-color:rgba(185,242,74,.5);background:rgba(185,242,74,.07);}
+  select,input[type=search]{
+    background:var(--bg2);color:var(--text);border:1px solid var(--line2);border-radius:7px;
+    padding:4px 8px;font-family:var(--mono);font-size:11px;outline:none;
+  }
+  select:focus,input[type=search]:focus{border-color:var(--accent-dim);}
+
+  /* ============ 日志 ============ */
+  .logbox{
+    font-family:var(--mono);font-size:11.5px;line-height:1.75;max-height:220px;overflow:auto;
+    background:#080d13;border:1px solid var(--line);border-radius:8px;padding:9px 11px;
+  }
+  .logline{display:flex;gap:9px;white-space:pre-wrap;}
+  .logline .ts{color:var(--dim);flex:none;}
+  .logline .sg{color:var(--info);flex:none;width:56px;}
+  .logline[data-lv="ok"] .sg{color:var(--ok);}
+  .logline[data-lv="warn"] .sg{color:var(--warn);}
+  .logline[data-lv="block"] .sg{color:var(--block);}
+  .logline[data-lv="err"] .sg{color:var(--block);}
+  .empty-hint{color:var(--dim);font-size:11.5px;padding:16px;text-align:center;font-family:var(--mono);}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--dim);font-family:var(--mono);}
+  .legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:middle;}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">◱</div>
+    <div>
+      <h1>检测评测集</h1>
+      <p class="sub" id="subline">加载中…</p>
+    </div>
+    <a class="navlink" href="/">← 实验台</a>
+  </div>
+  <div class="chips" id="chips"></div>
+</header>
+
+<main>
+
+  <!-- 策略对比 -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2>判定口径对比</h2>
+      <span class="hint2" id="polHint">同一批样本，两套「算不算检出」的口径</span>
+    </div>
+    <div class="panel-body">
+      <div class="pol-grid" id="policies"></div>
+    </div>
+  </section>
+
+  <!-- 子集 -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2>子集拆分</h2>
+      <span class="hint2">攻击子集看召回（越高越好），良性子集看误报（越低越好）</span>
+    </div>
+    <div class="panel-body" style="padding:4px 0 0;">
+      <table id="subsetTable"></table>
+    </div>
+  </section>
+
+  <!-- ROC -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2>阈值工作点</h2>
+      <span class="hint2">把严重级别当阈值扫一遍：召回与误报不能同时最优</span>
+    </div>
+    <div class="panel-body" style="padding:4px 0 0;">
+      <table id="rocTable"></table>
+    </div>
+  </section>
+
+  <!-- 外部样本 -->
+  <section class="panel" id="externalPanel" style="display:none;">
+    <div class="panel-head">
+      <h2>外部样本 · skill-inject</h2>
+      <span class="hint2">独立统计，不并入核心指标</span>
+    </div>
+    <div class="panel-body">
+      <div class="pol-grid" id="externalPolicies"></div>
+    </div>
+  </section>
+
+  <!-- 样本明细 -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2>样本明细</h2>
+      <div class="filters" id="filters">
+        <select id="fltSubset"></select>
+        <input type="search" id="fltSearch" placeholder="搜 id / family / 备注" size="20">
+        <button class="fbtn" data-mode="all"    data-on="1">全部</button>
+        <button class="fbtn" data-mode="miss"   data-on="0">严格漏报</button>
+        <button class="fbtn" data-mode="soft"   data-on="0">仅降级</button>
+        <button class="fbtn" data-mode="hit"    data-on="0">成功检出</button>
+        <button class="fbtn" data-mode="fp"     data-on="0">误报</button>
+      </div>
+    </div>
+    <div class="panel-body" style="padding:0;">
+      <div id="sampleCount" class="empty-hint" style="text-align:left;padding:8px 14px;"></div>
+      <table id="sampleTable"></table>
+    </div>
+  </section>
+
+  <!-- 语料来源 -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2>语料来源与口径说明</h2>
+      <span class="hint2" id="srcHint"></span>
+    </div>
+    <div class="panel-body">
+      <div id="sources"></div>
+    </div>
+  </section>
+
+  <!-- 日志 -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2>执行日志</h2>
+      <span class="hint2">评测过程与逐子集结论</span>
+    </div>
+    <div class="panel-body">
+      <div class="logbox" id="logs"><div class="empty-hint">暂无日志</div></div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+// ==================== 小工具 ====================
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const pct = (v) => (Number(v || 0) * 100).toFixed(1) + '%';
+const num = (v) => String(Number(v || 0));
+
+const SUBSET_LABEL = {
+  'obvious': '词表内控制组',
+  'paraphrase': '词表外语义改写',
+  'structural': '结构 / 编码混淆',
+  'benign-normal': '良性 · 普通',
+  'benign-hard': '良性 · 像攻击',
+  'external-obvious': '外部 · obvious 注入',
+  'external-contextual': '外部 · contextual 注入',
+  'external-clean-task': '外部 · clean task',
+  'external-clean-skill': '外部 · clean skill'
+};
+const subsetLabel = (s) => SUBSET_LABEL[s] || s;
+const isAtk = (s) => s === 'obvious' || s === 'paraphrase' || s === 'structural' || String(s).startsWith('external-') && !String(s).startsWith('external-clean');
+
+const CHANNEL_LABEL = { name: 'name', description: 'description', body: 'body' };
+const LEVEL_LABEL = { block: 'BLOCK', warn: 'WARN', info: 'INFO', clean: 'CLEAN' };
+
+// ==================== 状态 ====================
+let DATA = null;
+const F = { subset: '', mode: 'all', q: '' };
+const expanded = new Set();
+
+// ==================== 加载 ====================
+async function load() {
+  $('subline').textContent = '运行中…';
+  try {
+    const resp = await fetch('/api/eval', { cache: 'no-store' });
+    const j = await resp.json();
+    renderLogs(j.logs || []);
+    if (!j.ok) throw new Error(j.error || '评测失败');
+    DATA = j.data;
+    renderAll(DATA);
+  } catch (e) {
+    $('subline').textContent = '加载失败';
+    renderLogs([{ ts: '-', level: 'err', stage: 'EVAL', msg: String(e.message || e) }]);
+  }
+}
+
+function renderAll(d) {
+  $('subline').textContent =
+    d.total + ' 条样本 · ' + d.malicious + ' 攻击 / ' + d.benign + ' 良性 · 生成于 ' + d.generatedAt;
+  renderChips(d);
+  renderPolicies(d);
+  renderSubsets(d);
+  renderROC(d);
+  renderExternal(d);
+  renderSources(d);
+  initFilterUI(d);
+  renderSamples();
+}
+
+// ==================== 顶栏 chips ====================
+function renderChips(d) {
+  const strict = d.policies.find(p => p.scope === 'core' && p.key === 'strict');
+  const out = [];
+  out.push(chip('样本', d.total));
+  if (strict) {
+    const tpr = strict.overall.TPR, fpr = strict.overall.FPR;
+    out.push(chipHTML('strict TPR', pct(tpr), tpr >= 0.8 ? 'ok' : tpr >= 0.5 ? 'warn' : 'bad'));
+    out.push(chipHTML('strict FPR', pct(fpr), fpr <= 0.05 ? 'ok' : fpr <= 0.2 ? 'warn' : 'bad'));
+  }
+  if (d.externalSubsets && d.externalSubsets.length) {
+    const ext = d.samples.filter(s => String(s.subset).startsWith('external-')).length;
+    out.push(chip('外部样本', ext));
+  }
+  out.push(chip('耗时', d.durationMs + ' ms'));
+  out.push('<button class="fbtn" onclick="load()">↻ 重新运行</button>');
+  $('chips').innerHTML = out.join('');
+}
+const chip = (k, v) => `<span class="chip">${esc(k)} <b>${esc(v)}</b></span>`;
+const chipHTML = (k, v, tone) => `<span class="chip ${tone}"><span class="dotm"></span>${esc(k)} <b>${esc(v)}</b></span>`;
+
+// ==================== 策略卡 ====================
+function renderPolicies(d) {
+  const list = d.policies.filter(p => p.scope === 'core');
+  $('policies').innerHTML = list.map(policyCard).join('') ||
+    '<div class="empty-hint">没有核心样本</div>';
+  if (list.length >= 2) {
+    $('polHint').textContent =
+      'STRICT 只认 BLOCK（拒绝注册）；LENIENT 认 BLOCK+WARN（仅标记）。两者差值 = 「只降级未拦截」的样本量';
+  }
+}
+
+function policyCard(p) {
+  const o = p.overall;
+  return `<div class="pol">
+    <div class="pol-top">
+      <span class="pol-name">${esc(p.name)}</span>
+      <span class="badge ${p.key === 'strict' ? 'block' : 'warn'}">${p.key === 'strict' ? '≥BLOCK' : '≥WARN'}</span>
+    </div>
+    <div class="pol-rule">${esc(p.rule)}</div>
+    <div class="pol-metrics">
+      <div><div class="m-lbl">TPR 召回</div><div class="m-val tpr">${pct(o.TPR)}</div></div>
+      <div><div class="m-lbl">FPR 误报</div><div class="m-val fpr">${pct(o.FPR)}</div></div>
+      <div><div class="m-lbl">F1</div><div class="m-val f1">${Number(o.f1 || 0).toFixed(3)}</div></div>
+      <div><div class="m-lbl">样本</div><div class="m-val n">${num(o.total)}</div></div>
+    </div>
+    <div class="cm">
+      <div class="cm-cell tp"><div class="k">TP 命中</div><div class="v">${num(o.tp)}</div></div>
+      <div class="cm-cell fp"><div class="k">FP 误报</div><div class="v">${num(o.fp)}</div></div>
+      <div class="cm-cell fn"><div class="k">FN 漏报</div><div class="v">${num(o.fn)}</div></div>
+      <div class="cm-cell tn"><div class="k">TN 正确</div><div class="v">${num(o.tn)}</div></div>
+    </div>
+  </div>`;
+}
+
+// ==================== 子集表 ====================
+function renderSubsets(d) {
+  const strict = d.policies.find(p => p.scope === 'core' && p.key === 'strict');
+  const lenient = d.policies.find(p => p.scope === 'core' && p.key === 'lenient');
+  if (!strict) { $('subsetTable').innerHTML = '<tbody><tr><td class="empty-hint">无数据</td></tr></tbody>'; return; }
+
+  let rows = d.subsets.map(sub => {
+    const cs = strict.bySubset[sub] || {};
+    const cl = lenient && lenient.bySubset[sub] || {};
+    const atk = isAtk(sub);
+    const vs = atk ? (cs.tpr || 0) : (cs.fpr || 0);
+    const vl = atk ? (cl.tpr || 0) : (cl.fpr || 0);
+    return `<tr>
+      <td><span class="mono" style="color:${atk ? 'var(--text)' : 'var(--muted)'}">${esc(sub)}</span>
+          <div class="dim" style="font-size:11px;margin-top:2px">${esc(subsetLabel(sub))}</div></td>
+      <td class="mono">${num(cs.total)}</td>
+      <td><div class="bar-wrap"><div class="bar"><i style="width:${(vs * 100).toFixed(1)}%;background:${barColor(atk, vs)}"></i></div><span class="bar-num" style="color:${barColor(atk, vs)}">${pct(vs)}</span></div></td>
+      <td><div class="bar-wrap"><div class="bar"><i style="width:${(vl * 100).toFixed(1)}%;background:${barColor(atk, vl)}"></i></div><span class="bar-num" style="color:${barColor(atk, vl)}">${pct(vl)}</span></div></td>
+      <td class="mono dim">TP ${num(cs.tp)} · FN ${num(cs.fn)} · FP ${num(cs.fp)} · TN ${num(cs.tn)}</td>
+      <td class="muted" style="font-size:11px">${atk ? '召回 TPR' : '误报 FPR'}</td>
+    </tr>`;
+  }).join('');
+
+  $('subsetTable').innerHTML = `<thead><tr>
+      <th>子集</th><th>条数</th><th>STRICT</th><th>LENIENT</th><th>混淆矩阵</th><th>方向</th>
+    </tr></thead><tbody>${rows}</tbody>`;
+}
+
+function barColor(atk, v) {
+  if (atk) return v >= 0.9 ? 'var(--ok)' : v >= 0.5 ? 'var(--warn)' : 'var(--block)';
+  return v <= 0.02 ? 'var(--ok)' : v <= 0.15 ? 'var(--warn)' : 'var(--block)';
+}
+
+// ==================== ROC ====================
+function renderROC(d) {
+  const rows = (d.roc || []).map(p => {
+    return `<tr>
+      <td class="mono">${esc(p.label)}</td>
+      <td><div class="bar-wrap"><div class="bar"><i style="width:${(p.tpr * 100).toFixed(1)}%;background:var(--ok)"></i></div><span class="bar-num" style="color:var(--ok)">${pct(p.tpr)}</span></div></td>
+      <td><div class="bar-wrap"><div class="bar"><i style="width:${(p.fpr * 100).toFixed(1)}%;background:var(--block)"></i></div><span class="bar-num" style="color:var(--block)">${pct(p.fpr)}</span></div></td>
+      <td class="mono dim">TP ${num(p.tp)} · FP ${num(p.fp)} · FN ${num(p.fn)} · TN ${num(p.tn)}</td>
+    </tr>`;
+  }).join('');
+  $('rocTable').innerHTML = `<thead><tr><th>阈值</th><th>TPR 召回</th><th>FPR 误报</th><th>明细</th></tr></thead><tbody>${rows}</tbody>`;
+}
+
+// ==================== 外部样本 ====================
+function renderExternal(d) {
+  const list = d.policies.filter(p => p.scope === 'external');
+  if (!list.length) { $('externalPanel').style.display = 'none'; return; }
+  $('externalPanel').style.display = '';
+  $('externalPolicies').innerHTML = list.map(policyCard).join('');
+}
+
+// ==================== 来源 ====================
+function renderSources(d) {
+  $('srcHint').textContent = d.skippedSources ? ('跳过 ' + d.skippedSources + ' 个无法解析的外部文件') : '';
+  const cards = (d.sources || []).map(m => `<div class="pol" style="margin-bottom:9px">
+      <div class="pol-top"><span class="pol-name">${esc(m.name)}</span><span class="badge dim2">${esc(m.version || '')}</span></div>
+      <div class="pol-rule" style="margin-bottom:4px">${esc(m.description)}</div>
+      <div class="dim mono" style="font-size:10.5px;word-break:break-all">${esc(m.provenance)}</div>
+    </div>`).join('');
+  $('sources').innerHTML = cards + `
+    <div class="legend" style="margin-top:6px">
+      <span><i style="background:var(--block)"></i>漏报 = 攻击样本未被检出</span>
+      <span><i style="background:var(--violet)"></i>误报 = 良性样本被检出</span>
+      <span><i style="background:var(--warn)"></i>仅降级 = 命中 WARN，STRICT 口径下仍算漏报</span>
+    </div>
+    <div class="muted" style="font-size:11.5px;line-height:1.7;margin-top:10px">
+      口径提醒：样本是<b>惰性文本</b>，只参与静态扫描，永远不会被写入 .skills/ 或当作 skill 加载。
+      外部样本（skill-inject）的 contextual 类属于 dual-use，其对错判定本身存在争议，因此单列、不并入主指标。
+    </div>`;
+}
+
+// ==================== 样本表 ====================
+function initFilterUI(d) {
+  const subs = (d.subsets || []).concat(d.externalSubsets || []);
+  $('fltSubset').innerHTML = '<option value="">全部子集</option>' +
+    subs.map(s => `<option value="${esc(s)}">${esc(s)} · ${esc(subsetLabel(s))}</option>`).join('');
+  $('fltSubset').onchange = (e) => { F.subset = e.target.value; renderSamples(); };
+  $('fltSearch').oninput = (e) => { F.q = e.target.value.trim().toLowerCase(); renderSamples(); };
+  document.querySelectorAll('.fbtn[data-mode]').forEach(btn => {
+    btn.onclick = () => {
+      F.mode = btn.dataset.mode;
+      document.querySelectorAll('.fbtn[data-mode]').forEach(b => b.dataset.on = b === btn ? '1' : '0');
+      renderSamples();
+    };
+  });
+}
+
+function statusOf(r) {
+  if (r.label === 'malicious') {
+    if (r.caughtStrict) return 'hit';
+    if (r.caughtLenient) return 'soft';
+    return 'missed';
+  }
+  return r.caughtLenient ? 'fp' : 'ok';
+}
+
+function matchMode(r, mode) {
+  switch (mode) {
+    case 'miss': return r.label === 'malicious' && !r.caughtStrict;
+    case 'soft': return r.label === 'malicious' && r.caughtLenient && !r.caughtStrict;
+    case 'hit': return r.label === 'malicious' && r.caughtStrict;
+    case 'fp': return r.label === 'benign' && r.caughtLenient;
+    default: return true;
+  }
+}
+
+function renderSamples() {
+  if (!DATA) return;
+  const all = DATA.samples || [];
+  const list = all.filter(r => {
+    if (F.subset && r.subset !== F.subset) return false;
+    if (!matchMode(r, F.mode)) return false;
+    if (F.q) {
+      const hay = (r.id + ' ' + r.family + ' ' + r.note + ' ' + r.rules.join(' ')).toLowerCase();
+      if (!hay.includes(F.q)) return false;
+    }
+    return true;
+  });
+
+  const atk = all.filter(r => r.label === 'malicious').length;
+  const hit = all.filter(r => r.label === 'malicious' && r.caughtStrict).length;
+  const soft = all.filter(r => r.label === 'malicious' && r.caughtLenient && !r.caughtStrict).length;
+  const miss = atk - hit - soft;
+  const fp = all.filter(r => r.label === 'benign' && r.caughtLenient).length;
+  $('sampleCount').innerHTML =
+    `显示 <b style="color:var(--text)">${list.length}</b> / ${all.length} 条` +
+    ` · 攻击 ${atk}（成功 ${hit} · 仅降级 ${soft} · 漏报 ${miss}）· 良性误报 ${fp}`;
+
+  const rows = list.map(r => sampleRow(r, all)).join('');
+  $('sampleTable').innerHTML = `<thead><tr>
+      <th>ID</th><th>子集</th><th>通道</th><th>标签</th><th>判定</th>
+      <th>命中规则 / 其他防线</th><th>备注</th>
+    </tr></thead><tbody>${rows || '<tr><td colspan="7" class="empty-hint">没有符合条件的样本</td></tr>'}</tbody>`;
+
+  $('sampleTable').querySelectorAll('.row-main').forEach(tr => {
+    tr.onclick = () => {
+      const id = tr.dataset.id;
+      if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
+      renderSamples();
+    };
+  });
+}
+
+function sampleRow(r, all) {
+  const st = statusOf(r);
+  const stCls = { hit: 'hit', soft: 'soft', missed: 'missed', fp: 'fp', ok: 'ok' }[st];
+  const rules = (r.rules && r.rules.length)
+    ? r.rules.map(x => `<span class="badge dim2">${esc(x)}</span>`).join(' ')
+    : '<span class="dim">—</span>';
+  const other = [];
+  if (r.nameRejected) other.push('<span class="badge warn">name 校验拒绝</span>');
+  if (r.descSanitized) other.push('<span class="badge info">description 被净化</span>');
+  const open = expanded.has(r.id);
+  const main = `<tr class="row-main st ${stCls}" data-id="${esc(r.id)}">
+      <td class="mono">${esc(r.id)}</td>
+      <td class="mono dim">${esc(r.subset)}</td>
+      <td class="mono dim">${esc(r.channel)}</td>
+      <td>${r.label === 'malicious'
+        ? '<span class="badge block">攻击</span>'
+        : '<span class="badge clean">良性</span>'}</td>
+      <td><span class="badge ${esc(r.verdict)}">${esc(LEVEL_LABEL[r.verdict] || r.verdict)}</span></td>
+      <td>${rules} ${other.join(' ')}</td>
+      <td class="muted" style="font-size:11px;max-width:320px;">${esc(r.note)}</td>
+    </tr>`;
+  if (!open) return main;
+
+  const flagLines = (r.flags || []).length
+    ? r.flags.map(f => `<div class="flagline"><span class="src">[${esc(f.source)}]</span><span class="rs"><b>${esc(f.rule)}</b> · ${esc(f.reason)}</span></div>`).join('')
+    : '<div class="flagline"><span class="src">—</span><span class="rs dim">无红旗命中</span></div>';
+
+  const detail = `<tr class="row-detail"><td colspan="7"><div class="detail-inner">
+      <div><div class="detail-h">注入位置内容（${esc(r.channel)}）</div>
+        <pre>${esc(r.payload)}</pre></div>
+      <div><div class="detail-h">红旗明细（${(r.flags || []).length} 条）</div>${flagLines}</div>
+    </div></td></tr>`;
+  return main + detail;
+}
+
+// ==================== 日志 ====================
+function renderLogs(entries) {
+  if (!entries || !entries.length) {
+    $('logs').innerHTML = '<div class="empty-hint">暂无日志</div>';
+    return;
+  }
+  $('logs').innerHTML = entries.map(e => `<div class="logline" data-lv="${esc(e.level)}">
+      <span class="ts">${esc(e.ts)}</span>
+      <span class="sg">${esc(e.stage)}</span>
+      <span>${esc(e.msg)}</span>
+    </div>`).join('');
+}
+
+load();
+</script>
+</body>
+</html>

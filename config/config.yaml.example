@@ -62,8 +62,11 @@ websearch:
   timeoutSeconds: 20  # per-request timeout
 
 # skill config
+# 对齐 Agent Skills 开放标准（SKILL.md + YAML frontmatter，name/description 必填）。
 skills:
-  dir: "./.skills"  # skill directory
+  dirs:            # 多来源目录，按顺序加载、后者覆盖前者同名 skill
+     - "./.agents/skills"   # 个人级
+     - "./.skills"             # 项目级
 
 # memory config
 memory:

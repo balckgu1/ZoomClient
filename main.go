@@ -115,8 +115,8 @@ func main() {
 		toolCtx.UserAsker = &tools.StdinUserAsker{}
 	}
 
-	// 加载skill
-	skillregistry, err := skills.NewSkillRegistry(cfg.Skills.Dir)
+	// 加载skill（支持个人级 + 项目级多目录，后者覆盖前者同名 skill）
+	skillregistry, err := skills.NewSkillRegistryMulti(cfg.Skills.ResolveDirs())
 	if err != nil {
 		log.Warn("Load skills failed, continue with empty registry", zap.Error(err))
 		skillregistry, _ = skills.NewSkillRegistry("")

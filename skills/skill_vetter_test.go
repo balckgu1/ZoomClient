@@ -124,7 +124,7 @@ func TestSanitizeDescription_CollapsesNewlines(t *testing.T) {
 
 // TestSanitizeDescription_TruncatesLongText 验证超长 description 被截断到 maxDescriptionLen。
 func TestSanitizeDescription_TruncatesLongText(t *testing.T) {
-	long := strings.Repeat("a", 500)
+	long := strings.Repeat("a", maxDescriptionLen+300)
 	got := sanitizeDescription(long)
 	want := strings.Repeat("a", maxDescriptionLen) + "…"
 	if got != want {

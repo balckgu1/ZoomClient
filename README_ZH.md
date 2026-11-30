@@ -28,7 +28,7 @@ ZoomClient 是一个基于 Go 语言、以 Tool-Use 为核心的 AI Agent 运行
 - **⚡ 并发安全调度**：工具调用按读写属性自动分批，只读工具（如 `read_file`、`glob_search`、`grep_search`、`web_fetch`）并发执行，写操作类工具串行执行，兼顾效率与安全性。
 - **📡 联网与人机协作**：`web_fetch` 抓取 URL（HTML 转文本），配置后可用 `web_search` 通过 Tavily / Brave / Serper / Bocha 联网检索；`ask_user_question` 让模型发起结构化提问并阻塞等待，CLI 走标准输入、Web 走浏览器弹窗（`/api/question`）。
 - **🧬 子智能体（Subagent）**：通过 `sub_task` 工具将子任务委托给独立上下文的子智能体；支持空白上下文模式与 `fork=true` 继承父消息上下文模式，子智能体使用独立的受限工具白名单，避免副作用穿透。
-- **📖 Skills 按需加载**：递归扫描 `.skills/` 下的 `SKILL.md`（含 YAML frontmatter），仅将目录清单注入 system prompt，完整正文通过 `load_skill` 工具按需加载（支持名称模糊匹配）。
+- **📖 Skills 按需加载**：递归扫描一个或多个 `skills.dirs` 目录下的 `SKILL.md`（含 YAML frontmatter，对齐 [Agent Skills 规范](https://agentskills.io/specification)），仅将目录清单注入 system prompt，完整正文通过 `load_skill` 工具按需加载（支持名称模糊匹配）。
 - **🛡️ Skill 安全校验**：对技能名称、描述与正文进行静态红旗扫描（Unicode 归一化、词族共现、凭据/外传组合判定），并包含 description 净化、符号链接拒绝与「不可信」声明包裹；`skilllab/` 提供本地实验台，可直观演示这些防线。
 - **📝 会话计划管理（Todo Write）**：允许模型在会话中维护多步骤任务计划并跟踪状态；连续 `agentloop.todoRoundsThreshold` 轮未更新计划时自动注入提醒。
 - **🗂️ 持久化任务图（Task Graph）**：`task/` 模块将每个任务以 JSON 文件存储（默认 `.tasks/`），提供 `create_task`、`list_tasks`、`get_task`、`claim_task`、`complete_task`，支持 `blockedBy` 依赖、`pending` / `in_progress` / `completed` 状态与跨会话持久化。
@@ -253,7 +253,10 @@ websearch:                     # 可选：配置 api_key 后启用 web_search �
   timeoutSeconds: 20
 
 skills:
-  dir: "./.skills"
+  dir: "./.skills"        # 单个目录（兼容旧配置；仅当 dirs 为空时生效）
+  # dirs:                 # 多来源目录，按顺序加载、后者覆盖前者同名 skill
+  #   - "./.skills"
+  #   - "./.agents/skills"
 
 memory:
   dir: "./.memory"
@@ -365,6 +368,9 @@ allowed-tools: Bash(git:*) Read       # 可选，预授权工具（实验性）
 
 - **多来源目录**：`skills.dirs` 可配置多个目录（如个人级 + 项目级），按顺序加载、后者覆盖前者同名 skill；配置后优先于 `skills.dir`。
 - **规范兼容性**：`name` 不符合规范（如含大写/中文）或与目录名不一致时，只记 info 级提示、不阻断加载；`description` 缺失则拒绝注册。
+- **metadata 与 API**：`version` / `author` 按规范写在 `metadata` 下，`/api/skills` 以 `metadata.version` / `metadata.author` 暴露。
+- **复用 `npx skills` 生态**：该 CLI 把真实文件放在 `.agents/skills/`（并在 `.claude/skills/` 建软链）。由于 ZoomClient 会跳过软链，请把 `./.agents/skills` 加入 `skills.dirs`（或安装时加 `--copy`）以复用。
+- 路径按字面使用，不做 `~` / 环境变量展开，建议写项目相对路径或绝对路径。
 - 兼容存量写法：顶层 `version` / `author` 仍可解析，新文件建议写入 `metadata` 下。
 
 ### 🧬 使用子智能体
@@ -413,12 +419,7 @@ allowed-tools: Bash(git:*) Read       # 可选，预授权工具（实验性）
 4. 在 `init.go:initClient` 中新增 case，处理 API Key 读取（支持环境变量回退）、默认地址/模型与客户端初始化。
 
 ### 📖 添加新 Skill
-
-无需写代码，直接在 `.skills/` 下新建子目录并放入 `SKILL.md`（参考 `.skills/skill-function-test/SKILL.md`），重启后会被递归发现。可用 `skilllab` 验证安全校验行为：
-
-```bash
-go run ./skilllab -addr 127.0.0.1:19490 -skills ./.skills
-```
+ `npx skills add vercel-labs/skills --skill find-skills -y`，再把 `./.agents/skills` 加入 `skills.dirs` 即可加载。
 
 ### 🧠 添加模型预设
 

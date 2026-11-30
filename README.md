@@ -28,7 +28,7 @@ The project follows a modular architecture covering multi-backend model clients,
 - **⚡ Concurrent-Safe Scheduling**: Tool calls are automatically batched by read/write attributes — read-only tools (e.g., `read_file`, `glob_search`, `grep_search`, `web_fetch`) execute concurrently, while write tools run serially, balancing efficiency and safety.
 - **📡 Web Access & Human-in-the-Loop**: `web_fetch` reads URLs (HTML → text) and `web_search` queries Tavily / Brave / Serper / Bocha when configured; `ask_user_question` lets the model block on a structured question, answered via CLI stdin or an in-browser dialog (`/api/question`).
 - **🧬 Subagent**: Delegates subtasks to independently-contextualized subagents via the `sub_task` tool; supports blank-context mode and `fork=true` mode that inherits parent messages, with an independent, restricted tool whitelist to prevent side-effect leakage.
-- **📖 On-Demand Skill Loading**: Recursively scans `SKILL.md` files (with YAML frontmatter) under `.skills/`, injecting only the skill catalog into the system prompt; full content is loaded on demand via `load_skill` (with fuzzy name matching).
+- **📖 On-Demand Skill Loading**: Recursively scans `SKILL.md` files (YAML frontmatter, [Agent Skills](https://agentskills.io/specification)-aligned) across one or more `skills.dirs` directories, injecting only the skill catalog into the system prompt; full content is loaded on demand via `load_skill` (with fuzzy name matching).
 - **🛡️ Skill Security Vetting**: Skill metadata and bodies pass static red-flag scanning (Unicode normalization, word-family co-occurrence, credential/upload/exfiltration combos), description sanitization, symlink rejection, and an "untrusted" banner before any degraded skill body is exposed. `skilllab/` ships a local experiment server for demonstrating these defenses.
 - **📝 Session Plan Management (Todo Write)**: Allows the model to maintain multi-step task plans during a session with status tracking; automatically injects reminder messages when the plan hasn't been updated for `agentloop.todoRoundsThreshold` consecutive turns.
 - **🗂️ Persistent Task Graph**: The `task/` module stores each task as a JSON file (default `.tasks/`), supporting `create_task`, `list_tasks`, `get_task`, `claim_task`, and `complete_task` with `blockedBy` dependencies, `pending` / `in_progress` / `completed` states, and cross-session persistence.
@@ -253,7 +253,10 @@ websearch:                     # optional: enables the web_search tool when api_
   timeoutSeconds: 20
 
 skills:
-  dir: "./.skills"
+  dir: "./.skills"        # single directory (legacy; used only when dirs is empty)
+  # dirs:                 # multiple sources; later entries override same-named skills
+  #   - "./.skills"
+  #   - "./.agents/skills"
 
 memory:
   dir: "./.memory"
@@ -342,20 +345,32 @@ In the Web UI, choose a preset from the model panel (or use `POST /api/model/sel
 
 ### 📖 Using Skills
 
-Place skills under the directory specified by `skills.dir` (default `./.skills/`). Skills are discovered recursively; each skill is a subdirectory containing a `SKILL.md` with YAML frontmatter:
+Skill files follow the [Agent Skills specification](https://agentskills.io/specification): one directory per skill containing a `SKILL.md` with YAML frontmatter. `name` and `description` are required:
 
 ```markdown
 ---
 name: your-skill-name
-description: One-line description of the skill's purpose
+description: What the skill does and when to use it (max 1024 chars)
+license: Apache-2.0                        # optional
+compatibility: Requires Python 3.10+       # optional: environment requirements
+metadata:                                  # optional: arbitrary string map
+  author: your-name
+  version: "1.0"
+allowed-tools: Bash(git:*) Read            # optional: pre-approved tools (experimental)
 ---
 
 # Content
 
-Detailed steps or playbook...
+Detailed steps or playbook... resources like scripts/, references/, assets/ can be referenced from the same directory.
 ```
 
-On startup, the model sees only the skill catalog. Full content is loaded on demand via `load_skill`. Skills that trigger security red flags are either rejected or marked untrusted before their bodies are injected.
+On startup the model sees only the skill catalog; full content is loaded on demand via `load_skill`. Skills that trigger security red flags are either rejected or marked untrusted before their bodies are injected.
+
+- **Multiple source directories**: `skills.dirs` accepts a list (e.g. project + shared); entries load in order and later ones override same-named skills. It takes precedence over `skills.dir`.
+- **Spec compliance**: a non-conforming `name` (uppercase / CJK) or a mismatch with the directory name is only reported as an info-level hint and never blocks loading; a missing `description` is rejected.
+- **Metadata**: `version` / `author` live under `metadata` per the spec; `/api/skills` exposes them as `metadata.version` / `metadata.author`.
+- **Using the `npx skills` ecosystem**: the CLI writes real files under `.agents/skills/` (and symlinks under `.claude/skills/`). Because ZoomClient skips symlinks, add `./.agents/skills` to `skills.dirs` (or install with `--copy`) to reuse skills installed that way.
+- Paths are used verbatim — there is no `~` / environment-variable expansion, so prefer project-relative or absolute paths.
 
 ### 🧬 Using Subagents
 
@@ -403,12 +418,7 @@ Set `observability.metrics.enabled: true` to append one JSON object per event to
 4. Add a case in `init.go:initClient` for API-key retrieval (with env-var fallback), base URL/model defaults, and client construction.
 
 ### 📖 Adding a New Skill
-
-No code required — create a subdirectory under `.skills/` with a `SKILL.md` (see `.skills/skill-function-test/SKILL.md`). It is discovered recursively on restart. `skilllab` can be used to validate how the security vetting reacts:
-
-```bash
-go run ./skilllab -addr 127.0.0.1:19490 -skills ./.skills
-```
+You can also install from the `npx skills` ecosystem (e.g. `npx skills add vercel-labs/skills --skill find-skills -y`) and point `skills.dirs` at `./.agents/skills` to pick it up.
 
 ### 🧠 Adding a Model Preset
 

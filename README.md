@@ -203,26 +203,22 @@ go build -o zoomclient .
 
 ### Configuration
 
-Copy `config/config.yaml.example` to `config/config.yaml` (or point to another directory with `-config-dir`):
+Copy `config/config.yaml.example` to `config/config.yaml` (or point to another directory with `-config-dir`). `config.yaml` holds runtime settings only (permissions, memory, compaction, tools, etc.).
+
+Model backends live in `config/models.yaml` — copy `config/models.yaml.example` to get started. Each entry is a preset; `-m <name>` selects which one to boot with (default `openai`). API keys should be written as `${VAR}` and resolved from the environment or `~/.zoomclient/credentials.yaml`, so no plaintext secret ships with the project:
 
 ```yaml
-openai:
-  api_key: "sk-xxx"
-  base_url: "https://api.deepseek.com"
-  model_name: "deepseek-v4-flash"
+# config/models.yaml
+models:
+  - name: openai
+    type: openai
+    base_url: https://api.deepseek.com/v1
+    api_key: ${OPENAI_API_KEY}
+    model_name: deepseek-v4-flash
+```
 
-ollama:
-  base_url: "http://127.0.0.1:11434"
-  model_name: "qwen3:8b"
-
-anthropic:
-  api_key: "sk-ant-xxx"
-  model_name: "claude-opus-4-8"
-
-gemini:
-  api_key: "AIzaSyXXX"
-  model_name: "gemini-3.5-flash"
-
+```yaml
+# config/config.yaml — runtime settings only
 agentloop:
   maxTurns: 25
   todoRoundsThreshold: 9

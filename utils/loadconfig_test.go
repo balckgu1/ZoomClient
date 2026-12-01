@@ -4,35 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/spf13/viper"
 )
-
-// TestUnmarshalOllamaBaseURL 回归测试：OllamaConfig.BaseURL 曾因结构体标签拼写错误
-// （mapstructre）而无法反序列化，导致 `-m ollama` 启动时误报 "BaseURL is empty"。
-func TestUnmarshalOllamaBaseURL(t *testing.T) {
-	const raw = `
-ollama:
-  base_url: "http://127.0.0.1:11434"
-  model_name: "qwen3:8b"
-`
-	v := viper.New()
-	v.SetConfigType("yaml")
-	if err := v.ReadConfig(strings.NewReader(raw)); err != nil {
-		t.Fatalf("读取配置失败: %v", err)
-	}
-
-	var cfg Config
-	if err := v.Unmarshal(&cfg); err != nil {
-		t.Fatalf("反序列化失败: %v", err)
-	}
-	if cfg.Ollama.BaseURL != "http://127.0.0.1:11434" {
-		t.Fatalf("Ollama.BaseURL = %q，期望 http://127.0.0.1:11434", cfg.Ollama.BaseURL)
-	}
-	if cfg.Ollama.ModelName != "qwen3:8b" {
-		t.Fatalf("Ollama.ModelName = %q，期望 qwen3:8b", cfg.Ollama.ModelName)
-	}
-}
 
 // TestConfigMapstructureTags 遍历 Config 及其嵌套结构体，校验 mapstructure 标签：
 // 标签名拼写错误或缺失都会让对应配置项静默失效。

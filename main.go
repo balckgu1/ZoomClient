@@ -45,40 +45,18 @@ func main() {
 	// 初始化发射器与 UI
 	em, view, webSess := initEmitter(flags.OutputMode)
 
-	// 初始化模型客户端
-	client, modelname := initClient(flags.ModelType, cfg, em)
-	if webSess != nil {
-		webSess.Model = modelname
-	}
-
-	// 初始化模型注册表
+	// 初始化模型注册表（模型后端唯一来源：config/models.yaml）
 	configDir := flags.ConfigDir
 	if configDir == "" {
 		configDir = "./config"
 	}
 	modelRegistry := model.NewRegistry(configDir + "/models.yaml")
 
-	// 从 config.yaml 注册默认预设
-	if cfg.OpenAI.ApiKey != "" || cfg.OpenAI.BaseURL != "" {
-		modelRegistry.RegisterDefault(&model.Preset{
-			Name:      "openai",
-			Type:      "openai",
-			BaseURL:   cfg.OpenAI.BaseURL,
-			APIKey:    cfg.OpenAI.ApiKey,
-			ModelName: cfg.OpenAI.ModelName,
-		})
+	// 按 -m 选中的预设构建首个客户端；预设缺失时给出清晰报错
+	client, modelname := initClient(modelRegistry, flags.ModelType, em)
+	if webSess != nil {
+		webSess.Model = modelname
 	}
-	if cfg.Ollama.BaseURL != "" {
-		modelRegistry.RegisterDefault(&model.Preset{
-			Name:      "ollama",
-			Type:      "ollama",
-			BaseURL:   cfg.Ollama.BaseURL,
-			ModelName: cfg.Ollama.ModelName,
-		})
-	}
-
-	// 将当前模型类型设为激活预设
-	modelRegistry.SetActive(flags.ModelType)
 
 	// 构建工具上下文
 	workDir := flags.WorkDir

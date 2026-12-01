@@ -4,15 +4,14 @@ import (
 	"log"
 	"sync"
 
+	"zoomClient/model"
+
 	"github.com/spf13/viper"
 )
 
-// Config 配置结构体
+// Config 配置结构体。
+// 模型后端统一由 config/models.yaml 的预设管理
 type Config struct {
-	OpenAI        OpenAIConfig        `mapstructure:"openai"`
-	Ollama        OllamaConfig        `mapstructure:"ollama"`
-	Anthropic     AnthropicConfig     `mapstructure:"anthropic"`
-	Gemini        GeminiConfig        `mapstructure:"gemini"`
 	Subagent      SubagentConfig      `mapstructure:"subagent"`
 	Skills        SkillsConfig        `mapstructure:"skills"`
 	Memory        MemoryConfig        `mapstructure:"memory"`
@@ -31,33 +30,10 @@ type ObservabilityConfig struct {
 	Metrics MetricsConfig `mapstructure:"metrics"`
 }
 
-// MetricsConfig 指标采集配置：基于 hook 埋点将运行指标以 JSONL 落盘，
-// 供评测 harness 与 LangSmith 上报消费
+// MetricsConfig 指标采集配置：基于 hook 埋点将运行指标以 JSONL 落盘，供评测 harness 与 LangSmith 上报消费
 type MetricsConfig struct {
 	Enabled bool   `mapstructure:"enabled"` // 是否启用，默认关闭
 	Path    string `mapstructure:"path"`    // 输出文件路径，默认 logs/metrics.jsonl
-}
-
-// OpenAIConfig OpenAI 兼容后端配置
-type OpenAIConfig struct {
-	ApiKey    string `mapstructure:"api_key"`
-	BaseURL   string `mapstructure:"base_url"`
-	ModelName string `mapstructure:"model_name"`
-}
-
-type OllamaConfig struct {
-	BaseURL   string `mapstructure:"base_url"`
-	ModelName string `mapstructure:"model_name"`
-}
-
-type AnthropicConfig struct {
-	ApiKey    string `mapstructure:"api_key"`
-	ModelName string `mapstructure:"model_name"`
-}
-
-type GeminiConfig struct {
-	ApiKey    string `mapstructure:"api_key"`
-	ModelName string `mapstructure:"model_name"`
 }
 
 // SubagentConfig subagent 配置
@@ -190,6 +166,9 @@ func InitConfigWithDir(configDir string) {
 		if err := viper.Unmarshal(globalConfig); err != nil {
 			log.Fatalf("Fatal error unmarshaling config: %s \n", err)
 		}
+		// 支持在 config.yaml 写 api_key: "${OPENAI_API_KEY}"：真实密钥来自环境变量
+		// 或 ~/.zoomclient/credentials.yaml，避免明文密钥随仓库/安装包扩散
+		globalConfig.WebSearch.APIKey = model.ExpandSecret(globalConfig.WebSearch.APIKey)
 	})
 }
 

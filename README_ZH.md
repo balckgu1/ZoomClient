@@ -203,26 +203,22 @@ go build -o zoomclient .
 
 ### 配置
 
-复制 `config/config.yaml.example` 为 `config/config.yaml`（也可通过 `-config-dir` 指定其他目录）：
+复制 `config/config.yaml.example` 为 `config/config.yaml`（也可通过 `-config-dir` 指定其他目录）。`config.yaml` 只保留与模型无关的运行参数（权限、记忆、压缩、工具等）。
+
+模型后端统一在 `config/models.yaml` 中定义，复制 `config/models.yaml.example` 即可开始。每个条目是一个预设，`-m <名称>` 选择启动用哪一个（默认 `openai`）。API Key 建议写成 `${变量名}`，从环境变量或 `~/.zoomclient/credentials.yaml` 解析，项目内不保存明文密钥：
 
 ```yaml
-openai:
-  api_key: "sk-xxx"
-  base_url: "https://api.deepseek.com"
-  model_name: "deepseek-v4-flash"
+# config/models.yaml
+models:
+  - name: openai
+    type: openai
+    base_url: https://api.deepseek.com/v1
+    api_key: ${OPENAI_API_KEY}
+    model_name: deepseek-v4-flash
+```
 
-ollama:
-  base_url: "http://127.0.0.1:11434"
-  model_name: "qwen3:8b"
-
-anthropic:
-  api_key: "sk-ant-xxx"
-  model_name: "claude-opus-4-8"
-
-gemini:
-  api_key: "AIzaSyXXX"
-  model_name: "gemini-3.5-flash"
-
+```yaml
+# config/config.yaml —— 仅运行参数
 agentloop:
   maxTurns: 25
   todoRoundsThreshold: 9

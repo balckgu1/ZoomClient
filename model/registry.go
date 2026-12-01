@@ -34,12 +34,24 @@ func NewRegistry(filepath string) *Registry {
 	return r
 }
 
-// Add 添加或覆盖预设，并持久化到文件
+// Add 添加或覆盖预设，并持久化到文件。
+// 若传入的 api_key 是 ${VAR} 形式，则记住原文并把内存值展开为真实密钥。
 func (r *Registry) Add(p *Preset) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.presets[p.Name] = p
+	r.presets[p.Name] = normalizePreset(p)
 	r.save()
+}
+
+// normalizePreset 统一处理新建/注册预设的密钥引用：
+// 含占位符时保留原文到 APIKeyRef，并把 APIKey 展开为真实值。
+func normalizePreset(p *Preset) *Preset {
+	if !hasPlaceholder(p.APIKey) {
+		return p
+	}
+	p.APIKeyRef = p.APIKey
+	p.APIKey = expandSecrets(p.APIKey, loadCredentialRefs())
+	return p
 }
 
 // Get 查询指定名称的预设，不存在返回 nil
@@ -114,7 +126,7 @@ func (r *Registry) RegisterDefault(p *Preset) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, exists := r.presets[p.Name]; !exists {
-		r.presets[p.Name] = p
+		r.presets[p.Name] = normalizePreset(p)
 	}
 }
 
@@ -129,10 +141,23 @@ func (r *Registry) load() {
 	if err := yaml.Unmarshal(data, &mf); err != nil {
 		return
 	}
+	// 仅当配置里真的出现 ${VAR} 时才读凭据文件，避免无谓的磁盘访问
+	var refs map[string]string
 	for _, p := range mf.Models {
-		if p.Name != "" {
-			r.presets[p.Name] = p
+		if p.APIKey != "" && hasPlaceholder(p.APIKey) {
+			if refs == nil {
+				refs = loadCredentialRefs()
+			}
 		}
+	}
+	for _, p := range mf.Models {
+		if p.Name == "" {
+			continue
+		}
+		// 记住原始写法（可能是占位符），保存时回写，避免明文密钥落盘
+		p.APIKeyRef = p.APIKey
+		p.APIKey = expandSecrets(p.APIKey, refs)
+		r.presets[p.Name] = p
 	}
 }
 
@@ -141,7 +166,11 @@ func (r *Registry) save() {
 	// 调用方已持有锁
 	mf := modelsFile{Models: make([]*Preset, 0, len(r.presets))}
 	for _, p := range r.presets {
-		mf.Models = append(mf.Models, p)
+		cp := *p
+		if cp.APIKeyRef != "" {
+			cp.APIKey = cp.APIKeyRef
+		}
+		mf.Models = append(mf.Models, &cp)
 	}
 	sort.Slice(mf.Models, func(i, j int) bool { return mf.Models[i].Name < mf.Models[j].Name })
 	data, err := yaml.Marshal(&mf)

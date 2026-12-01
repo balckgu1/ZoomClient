@@ -20,10 +20,10 @@ type Emitter interface {
 
 	// 工具事件
 
-	// EmitToolCall 通知即将调用某个工具。
-	EmitToolCall(name, argsPreview string)
-	// EmitToolResult 通知工具执行结果。
-	EmitToolResult(name, content string, isError bool)
+	// EmitToolCall 通知即将调用某个工具。id 为工具调用 ID，供前端精确匹配结果。
+	EmitToolCall(id, name, argsPreview string)
+	// EmitToolResult 通知工具执行结果。id 与 EmitToolCall 的 id 对应。
+	EmitToolResult(id, name, content string, isError bool)
 	// EmitSubAgent 通知子智能体调用。
 	EmitSubAgent(promptPreview string)
 	// EmitHookBlocked 通知 hook 拒绝了某个工具调用。

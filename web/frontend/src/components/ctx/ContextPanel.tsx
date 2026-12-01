@@ -30,29 +30,29 @@ export function ContextPanel({ head, onClose }: Props) {
   const effectiveHead = head ?? localHead;
   const rev = effectiveHead?.detail_rev ?? 0;
 
-  // 打开时与每次 detailRev 变化时重拉详情；head 缺失时补拉头部
+  // head 缺失时补拉一次头部（head 由父级经 SSE 维护，通常非空）
   useEffect(() => {
+    if (head) return;
     let cancelled = false;
-    const load = async () => {
-      try {
-        if (!head) {
-          const h = await fetchContextTimeline();
-          if (cancelled) return;
-          setLocalHead(h);
-        }
-        if (fetchedRev.current === rev && detail) return;
-        const d = await fetchContextTimelineDetail();
+    fetchContextTimeline()
+      .then((h) => { if (!cancelled) setLocalHead(h); })
+      .catch((err) => { if (!cancelled) setError(String(err)); });
+    return () => { cancelled = true; };
+  }, [head]);
+
+  // 每次 detailRev 变化时重拉详情；fetchedRev 去重，避免同版本重复请求
+  useEffect(() => {
+    if (fetchedRev.current === rev) return;
+    let cancelled = false;
+    fetchContextTimelineDetail()
+      .then((d) => {
         if (cancelled) return;
         fetchedRev.current = d.rev;
         setDetail(d);
         setError("");
-      } catch (err) {
-        if (!cancelled) setError(String(err));
-      }
-    };
-    load();
+      })
+      .catch((err) => { if (!cancelled) setError(String(err)); });
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rev]);
 
   // Esc 关闭

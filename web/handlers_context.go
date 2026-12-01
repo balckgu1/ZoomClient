@@ -23,8 +23,7 @@ func (s *Server) handleContextTimeline(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.recorder.Head())
 }
 
-// handleContextTimelineDetail 处理 GET /api/context/timeline/detail：
-// 面板打开时才拉取的全量详情，读锁下拷贝，与 agentLoop 写入互斥安全。
+// handleContextTimelineDetail 处理 GET /api/context/timeline/detail
 func (s *Server) handleContextTimelineDetail(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -33,8 +32,15 @@ func (s *Server) handleContextTimelineDetail(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, s.recorder.Detail())
 }
 
+// PushTimelineHead 导出包装，供 main 包的 REPL 循环在会话激活/新建后刷新前端
+func (s *Server) PushTimelineHead() {
+	if s.recorder == nil {
+		return
+	}
+	s.pushTimelineHead()
+}
+
 // pushTimelineHead 将最新头部快照经 SSE 推送。
-// 供会话切换/新建/删除等 HTTP handler 在改动折叠器后主动刷新前端。
 func (s *Server) pushTimelineHead() {
 	s.session.EventCh <- Event{CH: "system", Data: map[string]any{
 		"event": "context_timeline",

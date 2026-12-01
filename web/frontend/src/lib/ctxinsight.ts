@@ -5,7 +5,6 @@
 
 import type {
   CtxCategory,
-  CtxComposition,
   CtxHeaderEpoch,
   CtxRequestRecord,
   CtxSurfaceNode,
@@ -51,20 +50,6 @@ export function approxTokens(bytes: number): number {
 export function pctOf(part: number, whole: number): number {
   if (whole <= 0) return 0;
   return (part / whole) * 100;
-}
-
-// compositionOf 从请求记录提取分类组成
-export function compositionOf(req: CtxRequestRecord): CtxComposition {
-  return {
-    system: req.system,
-    skills: req.skills,
-    tools: req.tools,
-    user: req.user,
-    inject: req.inject,
-    assistant: req.assistant,
-    tool: req.tool,
-    total: req.total,
-  };
 }
 
 // TrendBar 趋势图的一根柱：携带来源请求与派生字段

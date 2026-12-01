@@ -173,7 +173,7 @@ export function Composer({
           <textarea
             ref={textareaRef}
             class="plate__input"
-            placeholder={busy ? "智能体正在工作，可以先把下一步想清楚…" : "说说你想让它做什么"}
+            placeholder={busy ? "智能体正在工作，可以先把下一步想清楚…" : disabled ? "另一会话运行中，可先起草下一步…" : "说说你想让它做什么"}
             value={text}
             onInput={handleInput}
             onKeyDown={handleKeyDown}
@@ -181,7 +181,6 @@ export function Composer({
             onCompositionEnd={() => { composingRef.current = false; }}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            disabled={disabled}
             rows={1}
             aria-label="消息输入框"
             aria-expanded={menuOpen}

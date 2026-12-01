@@ -272,8 +272,10 @@ func (r *Renderer) EmitTurnSeparator()                     { r.PrintTurnSeparato
 func (r *Renderer) EmitAssistant(text string)              { r.PrintAssistant(text) }
 func (r *Renderer) EmitReasoning(text string)              { r.PrintReasoning(text) }
 func (r *Renderer) EmitDone()                              {} // CLI 模式不需要显式 done 信号
-func (r *Renderer) EmitToolCall(name, argsPreview string)  { r.PrintToolCall(name, argsPreview) }
-func (r *Renderer) EmitToolResult(name, content string, isError bool) {
+func (r *Renderer) EmitToolCall(_ string, name, argsPreview string) {
+	r.PrintToolCall(name, argsPreview)
+}
+func (r *Renderer) EmitToolResult(_ string, name, content string, isError bool) {
 	r.PrintToolResult(name, content, isError)
 }
 func (r *Renderer) EmitSubAgent(promptPreview string)                 { r.PrintSubAgent(promptPreview) }

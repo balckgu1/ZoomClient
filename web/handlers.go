@@ -29,11 +29,15 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
+	// 每个连接订阅独立通道：多标签页各自收全量事件，互不瓜分。
+	ch := s.session.Subscribe()
+	defer s.session.Unsubscribe(ch)
+
 	for {
 		select {
 		case <-r.Context().Done():
 			return
-		case evt := <-s.session.EventCh:
+		case evt := <-ch:
 			b, err := json.Marshal(evt)
 			if err != nil {
 				continue
@@ -213,16 +217,14 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, metas)
 
 	case http.MethodPost:
+		if s.sessionMgr == nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "session manager unavailable"})
+			return
+		}
 		record := s.sessionMgr.CreateSession()
-		s.session.RecordID = record.ID
-		// 为新会话重置状态
-		s.session.State.Messages = nil
-		s.session.State.TurnCount = 0
-		s.session.IsNew = true
-		s.session.ExistingTitle = ""
-		// 上下文洞察同步重置并通知前端
-		s.recorder.Reset()
-		s.pushTimelineHead()
+		// 新会话的重置动作交给 REPL 循环串行执行（与 chat 共用 CmdCh、FIFO 保证“先重置后对话”），
+		// 避免 HTTP goroutine 直接改写 agent 状态与运行中的回合产生数据竞争。
+		s.session.CmdCh <- Command{Action: "new_session", SessionID: record.ID}
 		writeJSON(w, http.StatusCreated, record.ToMeta())
 
 	default:
@@ -241,35 +243,39 @@ func (s *Server) handleSessionByID(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
+		if s.sessionMgr == nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "session manager unavailable"})
+			return
+		}
+		// 纯只读：仅返回磁盘记录供前端渲染，不改变后端活跃会话。
+		// 切换活跃会话由 POST（activate）经 REPL 串行完成，避免读写竞态。
 		record, err := s.sessionMgr.Load(id)
 		if err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
-		// 将后端状态切换为已加载的会话
-		s.session.RecordID = record.ID
-		s.session.State.Messages = record.Messages
-		s.session.State.TurnCount = record.TurnCount
-		s.session.IsNew = false
-		s.session.ExistingTitle = record.Title
-		s.session.ExistingCreatedAt = record.CreatedAt
-		// 恢复该会话的上下文洞察快照并通知前端
-		s.restoreRecorder(record.ID)
-		s.pushTimelineHead()
 		writeJSON(w, http.StatusOK, record)
 
+	case http.MethodPost:
+		// 激活会话：投递到 REPL 循环串行执行，FIFO 保证“先激活后发消息”的次序。
+		if s.session == nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "session unavailable"})
+			return
+		}
+		s.session.CmdCh <- Command{Action: "activate_session", SessionID: id}
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
+
 	case http.MethodDelete:
-		wasCurrent := id == s.session.RecordID
+		if s.sessionMgr == nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "session manager unavailable"})
+			return
+		}
 		if err := s.sessionMgr.Delete(id); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		// 如果删除的是当前会话，更新 session.RecordID
-		s.session.RecordID = s.sessionMgr.Current()
-		if wasCurrent {
-			s.recorder.Reset()
-			s.pushTimelineHead()
-		}
+		// 删除后活跃会话由前端随后触发的 activate/new 经 REPL 串行切换；
+		// 这里不再直接改写 agent 状态，避免与运行中的回合产生竞争。
 		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 
 	case http.MethodPatch:

@@ -25,6 +25,7 @@ type Message struct {
 	Content          interface{}      `json:"content"`                     // 字符串或工具结果数组
 	ToolCalls        []tools.ToolCall `json:"tool_calls,omitempty"`        // 模型返回的工具调用
 	ToolCallID       string           `json:"tool_call_id,omitempty"`      // tool 角色消息所关联的工具调用 ID
+	IsError          bool             `json:"is_error,omitempty"`          // tool 角色消息：该工具结果是否为错误（仅持久化/展示用）
 	ReasoningContent string           `json:"reasoning_content,omitempty"` // thinking 模式下返回内容
 }
 

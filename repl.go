@@ -37,9 +37,74 @@ func isStopChClosed(stopCh <-chan struct{}) bool {
 	}
 }
 
+// activateWebSession 将 web 会话切换到指定 id：从磁盘加载（未落盘的新会话按空会话处理），
+// 串行落到 agent 真实状态 s.State 上，并同步 web 会话镜像与上下文洞察快照。
+func activateWebSession(s *AgentSession, ws *web.Session, mgr *session.Manager, srv *web.Server, id string) {
+	if id == "" || mgr == nil {
+		return
+	}
+	// 切换走当前会话前，同步抽取未处理的增量记忆窗口（阻塞），避免记忆丢失
+	s.runMemoryExtraction(false)
+
+	record, err := mgr.Load(id)
+	if err == nil {
+		s.State.Messages = record.Messages
+		s.State.TurnCount = record.TurnCount
+		s.SessionRecordID = record.ID
+		s.IsNewSession = false
+		s.cachedTitle = record.Title
+		ws.RecordID = record.ID
+		ws.IsNew = false
+		ws.ExistingTitle = record.Title
+		ws.ExistingCreatedAt = record.CreatedAt
+		restoreCtxTimeline(s, mgr, record.ID, s.Cfg.Compact.ContextLimit)
+		s.Em.EmitInfo(fmt.Sprintf("已切换到会话：%s", record.Title))
+	} else {
+		// 未落盘的空会话（如新建后未发消息）或已失效 id：按空会话激活
+		s.State.Messages = nil
+		s.State.TurnCount = 0
+		s.SessionRecordID = id
+		s.IsNewSession = true
+		s.cachedTitle = ""
+		ws.RecordID = id
+		ws.IsNew = true
+		ws.ExistingTitle = ""
+		ws.ExistingCreatedAt = time.Time{}
+		restoreCtxTimeline(s, mgr, id, s.Cfg.Compact.ContextLimit)
+		s.Em.EmitInfo("已切换到新会话")
+	}
+	srv.PushTimelineHead()
+}
+
+// newWebSession 将 web 会话切换为给定 id 的全新空会话（镜像 CLI 的 /session new）。
+func newWebSession(s *AgentSession, ws *web.Session, srv *web.Server, id string) {
+	if id == "" {
+		return
+	}
+	// 丢弃当前消息序列前，同步抽取未处理的增量窗口（阻塞），避免记忆丢失
+	s.runMemoryExtraction(false)
+	s.State.Messages = nil
+	s.State.TurnCount = 0
+	s.SessionRecordID = id
+	s.IsNewSession = true
+	s.cachedTitle = ""
+	ws.RecordID = id
+	ws.IsNew = true
+	ws.ExistingTitle = ""
+	ws.ExistingCreatedAt = time.Time{}
+	if s.CtxRecorder != nil {
+		s.CtxRecorder.Reset()
+	}
+	srv.PushTimelineHead()
+	s.Em.EmitInfo("已新建会话")
+}
+
 // runWebREPL 启动 web 服务器并运行 web 模式的 REPL 循环。
 func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webPort int, sessMgr *session.Manager) {
 	log := logger.Log
+	// 让 Web 会话与 agent 循环共享同一个 State 指针：二者原本是不同对象，
+	// 导致 /api/status 读取与实际 agent 状态脱节。共享后所有会话状态读写落在同一处。
+	webSess.State = s.State
 	// 初始化工作目录镜像，使 GET /api/workdir 立即可返回当前目录
 	webSess.SetWorkDir(s.ToolCtx.WorkPath)
 	// 通过依赖注入创建 Web Server，聚合会话、模型、工具上下文、权限与提示词管道等后端能力
@@ -61,6 +126,8 @@ func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webP
 			log.Error("Web server error", zap.Error(err))
 		}
 	}()
+	// 启动 SSE fan-out hub：排空 EventCh 并分发到各连接，避免无人消费时阻塞 agentLoop
+	go webSess.RunEventHub(ctx)
 	// 启动时推送一次上下文占用快照：前端首屏指示器与 GET /api/context-usage 缓存立即可用
 	emitContextUsageWeb(s, s.Pipeline.BuildSystemPrompt(), s.Registry.GetAll())
 	// 短暂延迟后打开浏览器
@@ -215,6 +282,15 @@ func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webP
 				if sseEm, ok := s.Em.(*web.SseEmitter); ok {
 					sseEm.EmitSystem("workdir_changed", map[string]string{"path": absDir})
 				}
+
+			case "activate_session":
+				// 激活指定会话：从磁盘加载（或按空会话处理未落盘的新会话），
+				// 串行落到 agent 真实状态，避免 HTTP goroutine 直接改写造成竞态。
+				activateWebSession(s, webSess, sessMgr, webServer, cmd.SessionID)
+
+			case "new_session":
+				// 新建空会话：重置 agent 状态与回退到新 record id。
+				newWebSession(s, webSess, webServer, cmd.SessionID)
 
 			default:
 				if handleSessionCommand(cmd.Action, s) {

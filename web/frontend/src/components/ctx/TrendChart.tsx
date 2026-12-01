@@ -153,7 +153,7 @@ export function TrendChart({ requests, events, selectedSeq, onSelect }: Props) {
                       rx={1.5}
                     />
                   ))}
-                  {selected && (
+                  {selected && segments.length > 0 && (
                     <rect
                       x={x - 1.5}
                       y={Math.min(...segments.map((s) => s.y)) - 1.5}

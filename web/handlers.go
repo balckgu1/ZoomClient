@@ -435,6 +435,7 @@ func (s *Server) handleModelByID(w http.ResponseWriter, r *http.Request) {
 			BaseURL   string `json:"base_url"`
 			APIKey    string `json:"api_key"`
 			ModelName string `json:"model_name"`
+			APIKeyRef string `json:"-"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -451,6 +452,7 @@ func (s *Server) handleModelByID(w http.ResponseWriter, r *http.Request) {
 		if req.APIKey == "" {
 			if old := s.modelRegistry.Get(name); old != nil {
 				req.APIKey = old.APIKey
+				req.APIKeyRef = old.APIKeyRef
 			}
 		}
 		// 移除旧预设并添加更新后的预设
@@ -461,6 +463,7 @@ func (s *Server) handleModelByID(w http.ResponseWriter, r *http.Request) {
 			BaseURL:   req.BaseURL,
 			APIKey:    req.APIKey,
 			ModelName: req.ModelName,
+			APIKeyRef: req.APIKeyRef,
 		}
 		s.modelRegistry.Add(preset)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})

@@ -7,4 +7,5 @@ type Preset struct {
 	BaseURL   string `yaml:"base_url,omitempty" json:"base_url,omitempty"`
 	APIKey    string `yaml:"api_key,omitempty" json:"api_key,omitempty"`
 	ModelName string `yaml:"model_name" json:"model_name"` // 实际发送给 API 的模型名
+	APIKeyRef string `yaml:"-" json:"-"`
 }

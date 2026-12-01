@@ -1,0 +1,23 @@
+# key可放在：
+#   1. 环境变量（推荐），例如 OPENAI_API_KEY
+#   2. 用户主目录下： ~/.zoomclient/credentials.yaml：
+#        refs:
+#          OPENAI_API_KEY: sk-xxx
+models:
+  - name: openai
+    type: openai
+    base_url: https://api.openai.com/v1
+    api_key: ${OPENAI_API_KEY}
+    model_name: gpt-4o
+
+  - name: deepseek
+    type: openai
+    base_url: https://api.deepseek.com/v1
+    api_key: ${DEEPSEEK_API_KEY}
+    model_name: deepseek-chat
+
+  # 本地 ollama 不需要密钥
+  - name: ollama
+    type: ollama
+    base_url: http://127.0.0.1:11434
+    model_name: qwen3:8b

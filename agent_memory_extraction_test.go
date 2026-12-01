@@ -2,7 +2,6 @@ package main
 
 // 本文件覆盖 AgentSession.runMemoryExtraction 的同步抽取行为与功能关闭安全性。
 // 抽取执行本身的测试在 memory 包（memory/memory_extractor_test.go）。
-
 import (
 	"context"
 	"fmt"

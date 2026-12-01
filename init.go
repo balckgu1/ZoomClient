@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"zoomClient/logger"
 	"zoomClient/memory"
 	"zoomClient/metrics"
+	"zoomClient/model"
 	"zoomClient/permission"
 	"zoomClient/skills"
 	"zoomClient/subagent"
@@ -48,7 +50,7 @@ func parseFlags() cliFlags {
 func parseFlagsFrom(args []string) cliFlags {
 	var f cliFlags
 	fs := flag.NewFlagSet(os.Args[0], flag.ExitOnError)
-	fs.StringVar(&f.ModelType, "m", "openai", "Model backend type: ollama | openai | anthropic | gemini, default: openai")
+	fs.StringVar(&f.ModelType, "m", "openai", "Model preset name from config/models.yaml (e.g. openai | ollama | anthropic), default: openai")
 	fs.StringVar(&f.OutputMode, "mode", "cli", "Output mode: cli (terminal) | web (browser UI)")
 	// webAlias 是历史别名，等价于 -mode web，保留以兼容旧脚本与旧版文档。
 	webAlias := fs.Bool("web", false, "Shorthand for -mode web (deprecated, use -mode web)")
@@ -91,85 +93,57 @@ func initEmitter(outputMode string) (emitter.Emitter, *ui.Renderer, *web.Session
 	}
 }
 
-// initClient 创建 ChatClient 并根据后端类型解析模型名称。
-func initClient(modelType string, cfg *utils.Config, em emitter.Emitter) (clients.ChatClient, string) {
-	log := logger.Log
-	switch strings.ToLower(modelType) {
-	case "openai":
-		apiKey := cfg.OpenAI.ApiKey
-		if apiKey == "" {
-			apiKey = os.Getenv("OPENAI_API_KEY")
-		}
-		if apiKey == "" {
-			if em != nil {
-				em.EmitError("config", "Please set the API key")
-			}
-			log.Fatal("No API key OPENAI_API_KEY")
-		}
-		baseURL := cfg.OpenAI.BaseURL
-		if baseURL == "" {
-			baseURL = "https://api.openai.com"
-		}
-		modelname := cfg.OpenAI.ModelName
-		if modelname == "" {
-			modelname = "gpt-4o"
-		}
-		client := clients.NewOpenAIClient(baseURL, apiKey)
-		log.Info("OpenAI backend has been selected", zap.String("model", modelname), zap.String("base_url", baseURL))
-		return client, modelname
-	case "ollama", "":
-		if cfg.Ollama.BaseURL == "" {
-			log.Fatal("BaseURL is empty", zap.String("base_url", cfg.Ollama.BaseURL))
-		}
-		client := clients.NewOllamaClient(cfg.Ollama.BaseURL)
-		if cfg.Ollama.ModelName == "" {
-			log.Fatal("modelName is empty", zap.String("model_name", cfg.Ollama.ModelName))
-		}
-		log.Info("Olama backend has been selected", zap.String("model", cfg.Ollama.ModelName))
-		return client, cfg.Ollama.ModelName
-	case "anthropic":
-		apiKey := cfg.Anthropic.ApiKey
-		if apiKey == "" {
-			apiKey = os.Getenv("ANTHROPIC_API_KEY")
-		}
-		if apiKey == "" {
-			if em != nil {
-				em.EmitError("config", "Please set the API key ANTHROPIC_API_KEY")
-			}
-			log.Fatal("No API key ANTHROPIC_API_KEY")
-		}
-		client := clients.NewAnthropicClient(apiKey)
-		modelname := cfg.Anthropic.ModelName
-		if modelname == "" {
-			modelname = "claude-opus-4-8"
-		}
-		log.Info("Anthropic backend has been selected", zap.String("model", modelname))
-		return client, modelname
-	case "gemini":
-		apiKey := cfg.Gemini.ApiKey
-		if apiKey == "" {
-			apiKey = os.Getenv("GEMINI_API_KEY")
-		}
-		if apiKey == "" {
-			if em != nil {
-				em.EmitError("config", "Please set the API key GEMINI_API_KEY")
-			}
-			log.Fatal("No API key GEMINI_API_KEY")
-		}
-		client := clients.NewGeminiClient(apiKey)
-		modelname := cfg.Gemini.ModelName
-		if modelname == "" {
-			modelname = "gemini-3.5-flash"
-		}
-		log.Info("Gemini backend has been selected", zap.String("model", modelname))
-		return client, modelname
-	default:
+// initClient 从注册表选中预设并构建首个 ChatClient
+func initClient(reg *model.Registry, name string, em emitter.Emitter) (clients.ChatClient, string) {
+	client, modelname, err := resolveClient(reg, name)
+	if err != nil {
 		if em != nil {
-			em.EmitError("config", "Unsupported model backend types: "+modelType)
+			em.EmitError("config", err.Error())
 		}
-		log.Fatal("Unsupported model backend types", zap.String("-m", modelType))
-		return nil, ""
+		logger.Log.Fatal(err.Error())
 	}
+	logger.Log.Info("Model backend has been selected",
+		zap.String("preset", name),
+		zap.String("model", modelname),
+	)
+	return client, modelname
+}
+
+// resolveClient 校验预设并构建客户端，返回可读错误
+func resolveClient(reg *model.Registry, name string) (clients.ChatClient, string, error) {
+	if reg == nil || len(reg.List()) == 0 {
+		return nil, "", fmt.Errorf("no model presets found: please create config/models.yaml (see config/models.yaml.example)")
+	}
+
+	preset, err := reg.Select(name)
+	if err != nil {
+		return nil, "", fmt.Errorf("model preset %q not found; available: %s", name, presetNames(reg))
+	}
+
+	// 非本地后端必须有密钥：缺失时直接报错，避免首次请求才暴露鉴权失败
+	if needsAPIKey(preset.Type) && preset.APIKey == "" {
+		return nil, "", fmt.Errorf("model preset %q is missing api_key; set it via ${VAR} + ~/.zoomclient/credentials.yaml or /setmode", name)
+	}
+	if preset.ModelName == "" {
+		return nil, "", fmt.Errorf("model preset %q is missing model_name", name)
+	}
+
+	client, modelname := model.BuildClient(preset)
+	return client, modelname, nil
+}
+
+// needsAPIKey 判断该后端类型是否需要 API Key
+func needsAPIKey(modelType string) bool {
+	return strings.ToLower(modelType) != "ollama"
+}
+
+// presetNames 返回注册表中所有预设名，用于错误提示。
+func presetNames(reg *model.Registry) string {
+	names := make([]string, 0, len(reg.List()))
+	for _, p := range reg.List() {
+		names = append(names, p.Name)
+	}
+	return strings.Join(names, ", ")
 }
 
 // initTools 创建工具注册表并注册所有工具。

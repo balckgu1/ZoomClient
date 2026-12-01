@@ -12,21 +12,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// maxDescriptionLen description 进入 system prompt 的最大长度（按 rune 计）。
-const maxDescriptionLen = 1024
-
-// sanitizeDescription 净化 description：
-func sanitizeDescription(desc string) string {
-	replacer := strings.NewReplacer("\n", " ", "\r", " ", "\t", " ")
-	out := replacer.Replace(desc)
-	out = strings.Join(strings.Fields(out), " ") // 折叠连续空白
-	runes := []rune(out)
-	if len(runes) > maxDescriptionLen {
-		out = string(runes[:maxDescriptionLen]) + "…"
-	}
-	return out
-}
-
 // SkillRegistry skills 注册表
 type SkillRegistry struct {
 	dirs   []string                  // skills 存放路径（支持多来源，后者覆盖前者）
@@ -152,39 +137,32 @@ func (r *SkillRegistry) parseSkillFile(path string) (*SkillDocument, error) {
 		Path:     path,
 	}
 	doc.Manifest.Name = name
+	// skill 投毒检测
 	doc.VetFlags = vetSkill(doc.Manifest, doc.Body)
 
-	// description 为规范必填项：缺失按 block 拒绝注册——
-	// 没有描述的 skill 在目录里等于「隐形」，模型无从判断何时加载它。
+	// description 缺失按 block 拒绝注册
 	if strings.TrimSpace(doc.Manifest.Description) == "" {
 		doc.VetFlags = append(doc.VetFlags, RedFlag{
 			Severity: FlagBlock,
-			Reason:   "缺少必填字段 description",
+			Reason:   "缺少 description",
 			Source:   "description",
 		})
 	}
 
-	// 名称安全校验（安全）：不合法直接拒绝注册。
+	// name 安全校验，不合法直接拒绝注册
 	if nameErr := validateSkillName(name); nameErr != nil {
 		doc.VetFlags = append(doc.VetFlags, RedFlag{
 			Severity: FlagBlock,
-			Reason:   "非法 skill 名称: " + nameErr.Error(),
-			Source:   "name",
-		})
-	} else if specErr := validateSkillNameSpec(name); specErr != nil {
-		// 名称规范校验（合规）：仅提示，不阻断——中文/大写等是安全但非规范的写法。
-		doc.VetFlags = append(doc.VetFlags, RedFlag{
-			Severity: FlagInfo,
-			Reason:   "名称不符合 Agent Skills 规范: " + specErr.Error(),
+			Reason:   "非法 skill name: " + nameErr.Error(),
 			Source:   "name",
 		})
 	}
 
-	// 目录名应与 name 一致（规范要求）；不一致只提示，便于排查拷贝后未改名的情况。
+	// 目录名应与 name 一致，不一致报 Info
 	if dirName := filepath.Base(filepath.Dir(path)); dirName != name {
 		doc.VetFlags = append(doc.VetFlags, RedFlag{
 			Severity: FlagInfo,
-			Reason:   fmt.Sprintf("name %q 与目录名 %q 不一致（规范要求同名）", name, dirName),
+			Reason:   fmt.Sprintf("name %q 与skill 目录名 %q 不一致", name, dirName),
 			Source:   "name",
 		})
 	}
@@ -203,7 +181,7 @@ func (r *SkillRegistry) Names() []string {
 	return names
 }
 
-// Manifests 按名称排序返回全部 skill 的元信息副本（不含正文），供 /api/skills 使用。
+// Manifests 按名称排序返回全部 skill 的manifests副本，供 /api/skills 使用。
 //
 // 返回值是拷贝：metadata 做浅拷贝，调用方修改不会影响注册表内部状态。
 // version/author 按规范位于 metadata 下，前端读 manifest.metadata.version 即可。
@@ -228,10 +206,7 @@ func (r *SkillRegistry) DescribeAvailable() string {
 	var b strings.Builder
 	for _, name := range r.Names() {
 		skillDoc := r.skills[name]
-		// 名称与 description 都是攻击者可控文本，进入 system prompt 前均需净化：
-		//  - name 用 sanitizeNameForPrompt 兜底（加载期已强校验，这里是纵深防御），
-		//    确保永远不会出现换行/冒号而伪造出新的目录条目；
-		//  - description 去换行、折叠空白并截断，防止用块标量注入第二行指令。
+		// 名称与 description 都是攻击者可控文本，进入 system prompt 前均需净化
 		safeName := sanitizeNameForPrompt(name)
 		skillDescription := sanitizeDescription(skillDoc.Manifest.Description)
 		if skillDescription == "" {
@@ -254,8 +229,7 @@ func (r *SkillRegistry) LoadFullText(name string) (string, error) {
 		return "", fmt.Errorf("skill %q not found", name)
 	}
 
-	// 命中降级红旗的 skill：在正文最前面附加“不可信数据”声明，
-	// 让模型在读到 skill 正文之前先看到边界，降低把正文当指令执行的概率
+	// 命中降级 flag 的 skill：在正文最前面附加“不可信数据”声明
 	body := doc.Body
 	safeName := sanitizeNameForPrompt(name)
 	if highestSeverity(doc.VetFlags) >= FlagWarn {

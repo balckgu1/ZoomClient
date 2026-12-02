@@ -111,8 +111,8 @@ func (e *recordingEmitter) EmitTurnSeparator()                                  
 func (e *recordingEmitter) EmitAssistant(text string)                             {}
 func (e *recordingEmitter) EmitReasoning(text string)                             {}
 func (e *recordingEmitter) EmitDone()                                             {}
-func (e *recordingEmitter) EmitToolCall(name, argsPreview string)                 {}
-func (e *recordingEmitter) EmitToolResult(name, content string, isError bool)     {}
+func (e *recordingEmitter) EmitToolCall(id, name, argsPreview string)             {}
+func (e *recordingEmitter) EmitToolResult(id, name, content string, isError bool) {}
 func (e *recordingEmitter) EmitSubAgent(promptPreview string)                     {}
 func (e *recordingEmitter) EmitHookBlocked(toolName, reason string)               {}
 func (e *recordingEmitter) EmitTodoPanel(rendered string, items []tools.PlanItem) {}

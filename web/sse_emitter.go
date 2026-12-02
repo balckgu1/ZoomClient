@@ -71,17 +71,19 @@ func (e *SseEmitter) EmitDone() {
 
 // ─── 工具事件 ───
 
-func (e *SseEmitter) EmitToolCall(name, argsPreview string) {
+func (e *SseEmitter) EmitToolCall(id, name, argsPreview string) {
 	e.emit("agent", map[string]string{
 		"type": "tool_call",
+		"id":   id,
 		"name": name,
 		"args": argsPreview,
 	})
 }
 
-func (e *SseEmitter) EmitToolResult(name, content string, isError bool) {
+func (e *SseEmitter) EmitToolResult(id, name, content string, isError bool) {
 	e.emit("agent", map[string]any{
 		"type":     "tool_result",
+		"id":       id,
 		"name":     name,
 		"content":  content,
 		"is_error": isError,

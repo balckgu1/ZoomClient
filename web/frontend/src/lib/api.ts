@@ -72,20 +72,6 @@ export async function respondQuestion(
   await post("/api/question", { id, answer, cancelled });
 }
 
-export interface StatusResponse {
-  model: string;
-  turn_count: number;
-  busy: boolean;
-  session_id: string;
-  workdir: string;
-  permission_mode: string;
-}
-
-export async function fetchStatus(): Promise<StatusResponse> {
-  const res = await fetch(`${BASE}/api/status`);
-  return res.json();
-}
-
 // ─── 上下文占用 API ───
 
 import type { ContextUsage } from "../types";
@@ -137,10 +123,22 @@ export async function createSession(): Promise<SessionMeta> {
   return res.json();
 }
 
+// loadSession 只读地拉取会话记录（GET 不再切换后端活跃会话）。
+// 失败时抛出带 HTTP 状态码的错误，便于调用方区分 404（未落盘空会话）与其它错误。
 export async function loadSession(id: string): Promise<SessionRecord> {
   const res = await fetch(`${BASE}/api/sessions/${id}`);
-  if (!res.ok) throw new Error(res.statusText);
+  if (!res.ok) {
+    const e = new Error(res.statusText) as Error & { status?: number };
+    e.status = res.status;
+    throw e;
+  }
   return res.json();
+}
+
+// activateSession 请求后端把活跃会话切换为指定 id（POST /api/sessions/{id}）。
+// 后端以命令形式串行执行；未落盘的空会话也会被正确激活。
+export async function activateSession(id: string): Promise<void> {
+  await post(`/api/sessions/${encodeURIComponent(id)}`);
 }
 
 export async function deleteSession(id: string): Promise<void> {

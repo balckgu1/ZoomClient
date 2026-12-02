@@ -1,4 +1,5 @@
 import { useState } from "preact/hooks";
+import { memo } from "preact/compat";
 import { IconChevronDown, IconChevronRight, IconSpark } from "../lib/icons";
 
 interface Props {
@@ -7,7 +8,7 @@ interface Props {
 
 // ReasoningBlock —— 推理过程：mauve 色轨 + 可折叠细节。
 // 默认折叠只留一行触发点，因为推理是"过程"，不该和"结论"抢注意力。
-export function ReasoningBlock({ content }: Props) {
+export const ReasoningBlock = memo(function ReasoningBlock({ content }: Props) {
   const [open, setOpen] = useState(false);
   const toggle = () => setOpen((v) => !v);
 
@@ -21,4 +22,4 @@ export function ReasoningBlock({ content }: Props) {
       {open && <div class="reason__body">{content}</div>}
     </div>
   );
-}
+});

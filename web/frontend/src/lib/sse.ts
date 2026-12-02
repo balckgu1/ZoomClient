@@ -18,6 +18,7 @@ export function connectSSE(
   let retryDelay = 1000;
   let retryCount = 0;
   let stopped = false;
+  let hasConnected = false;
 
   function connect() {
     if (stopped) return;
@@ -26,6 +27,7 @@ export function connectSSE(
     es.onopen = () => {
       retryDelay = 1000; // reset on successful connection
       retryCount = 0;
+      hasConnected = true;
       onStatusChange?.(true, 0);
     };
 
@@ -40,8 +42,8 @@ export function connectSSE(
 
     es.onerror = () => {
       retryCount += 1;
-      // EventSource readyState: 0=CONNECTING, 1=OPEN, 2=CLOSED
-      const wasConnected = es?.readyState === EventSource.CLOSED;
+      // 用“是否曾成功连接”判断断线性质，比 readyState 更可靠（瞬时错误时 readyState 多为 CONNECTING）
+      const wasConnected = hasConnected;
       es?.close();
 
       if (wasConnected) {

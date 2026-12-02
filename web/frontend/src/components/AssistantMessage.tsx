@@ -1,4 +1,5 @@
 import { useMemo } from "preact/hooks";
+import { memo } from "preact/compat";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 
@@ -24,7 +25,7 @@ interface Props {
 
 // AssistantMessage —— 智能体回复：满宽纯正文，不戴气泡不戴头像。
 // 流式输出时退化为纯文本 + 光标，避免每帧重新解析 Markdown（性能优化）。
-export function AssistantMessage({ content, streaming }: Props) {
+export const AssistantMessage = memo(function AssistantMessage({ content, streaming }: Props) {
   // 流式时使用纯文本渲染，逐字符更新不高频触发 marked 解析。
   //
   // marked 不做任何 HTML 转义（<img src=x onerror=...>、<iframe>、javascript: 链接
@@ -55,4 +56,4 @@ export function AssistantMessage({ content, streaming }: Props) {
       )}
     </div>
   );
-}
+});

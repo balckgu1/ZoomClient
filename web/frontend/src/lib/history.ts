@@ -84,6 +84,7 @@ export function reconstructMessages(
         out.push({
           _id: genId(),
           role: "tool_call",
+          callId: tc.id,
           name: tc.name,
           args: previewArgs(tc.arguments),
         });
@@ -108,7 +109,7 @@ export function reconstructMessages(
       if (target !== undefined) {
         const card = out[target];
         if (card.role === "tool_call") {
-          out[target] = { ...card, result };
+          out[target] = { ...card, result, isError: m.is_error === true };
         }
       }
       continue;

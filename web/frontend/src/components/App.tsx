@@ -10,7 +10,7 @@ import { reconstructMessages } from "../lib/history";
 import { findSkill, parseSlashInput, skillPrompt } from "../lib/slash";
 import {
   sendChat, sendClear, sendCompact, sendExit, sendStop, sendPermission, respondQuestion,
-  fetchSessions, createSession, loadSession, deleteSession, renameSession,
+  fetchSessions, createSession, loadSession, activateSession, deleteSession, renameSession,
   fetchModels, addModel, selectModel, updateModel,
   fetchWorkDir, setWorkDir, fetchPermissionConfig, updatePermissionConfig,
   fetchContextUsage, fetchSkills,
@@ -55,8 +55,19 @@ export function App() {
   // busyRef：busy 的 ref 镜像，供 useCallback（如 handleSelectSession）同步读取，
   // 避免把 busy 放进依赖导致回调频繁重建。
   const busyRef = useRef(false);
-  // buffersRef：buffers 的 ref 镜像，供 handleSelectSession 判断目标会话是否已有缓存。
+  // buffersRef：buffers 的 ref 镜像，供会话选择 worker 判断目标会话是否已有缓存。
   const buffersRef = useRef<Record<string, ChatMessage[]>>({});
+  // activatedIdRef：后端当前已激活的会话 id 镜像。发送前据此判断是否需要先激活，
+  // 避免“别的会话运行中时切换过来的会话”在下次发送时落到错误会话。
+  const activatedIdRef = useRef<string>("");
+  // 会话选择的串行化控制：只处理“最新目标”，防止并发切换互相覆盖后端活跃会话。
+  const selectTarget = useRef<string>("");
+  const selecting = useRef(false);
+  // historyLoadedRef：已完成历史重建的会话集合。用“是否加载过”而非“buffer 是否存在”判断，
+  // 避免“点开会话立刻发送”产生的乐观消息阻断历史加载。
+  const historyLoadedRef = useRef<Set<string>>(new Set());
+  // droppedRef：SSE 是否经历过断线，用于在重连成功时重新对齐后端状态。
+  const droppedRef = useRef(false);
   // Toast 队列：多条提示排队依次展示。
   // tone 决定图标与描边色——成功、失败、普通消息不该长成同一个样子。
   const [toastQueue, setToastQueue] = useState<ToastItem[]>([]);
@@ -254,14 +265,16 @@ export function App() {
     streamingMsgId.current = msgId;
     setAgentPhase("streaming");
 
-    // Speed: ~15ms per char for short text, faster for long text
-    const speed = fullText.length > 1000 ? 5 : fullText.length > 500 ? 8 : 15;
+    // 批处理：~16ms 一个 tick，每 tick 按视觉速度推进多个字符、只 setState 一次，
+    // 避免逐字符更新带来的高频全量重渲染。
+    const msPerChar = fullText.length > 1000 ? 5 : fullText.length > 500 ? 8 : 15;
+    const perTick = Math.max(1, Math.round(16 / msPerChar));
 
     typewriterTimer.current = setInterval(() => {
-      currentIndex.current += 1;
-      const ci = currentIndex.current;
       const text = pendingText.current;
-      if (ci >= text.length) {
+      const next = Math.min(text.length, currentIndex.current + perTick);
+      currentIndex.current = next;
+      if (next >= text.length) {
         // Done streaming
         if (typewriterTimer.current) clearInterval(typewriterTimer.current);
         typewriterTimer.current = null;
@@ -270,8 +283,8 @@ export function App() {
         setAgentPhase("idle");
         return;
       }
-      updateRunning((prev) => withAssistantContent(prev, msgId, text.slice(0, ci), true));
-    }, speed);
+      updateRunning((prev) => withAssistantContent(prev, msgId, text.slice(0, next), true));
+    }, 16);
   }, [updateRunning, withAssistantContent]);
 
   // Handle incoming SSE events
@@ -370,21 +383,22 @@ export function App() {
         setAgentPhase("thinking");
       } else if (type === "tool_call") {
         finishTypewriter();
-        const msg: ChatMessage = { _id: genId(), role: "tool_call", name: d.name, args: d.args };
+        const msg: ChatMessage = { _id: genId(), role: "tool_call", callId: d.id, name: d.name, args: d.args };
         updateRunning((prev) => [...prev, msg]);
         setAgentPhase("handling");
         setCurrentToolName(d.name || "");
       } else if (type === "tool_result") {
         updateRunning((prev) => {
           const updated = [...prev];
+          // 优先按 call id 精确匹配（同名并行工具不会错配）；旧后端无 id 时回退按名。
+          const rid = typeof d.id === "string" ? d.id : "";
+          const isErr = (evt.data as Record<string, unknown>).is_error === true;
           for (let i = updated.length - 1; i >= 0; i--) {
             const m = updated[i];
-            if (m.role === "tool_call" && m.name === d.name && m.result === undefined) {
-              updated[i] = {
-                ...m,
-                result: d.content,
-                isError: d.is_error === "true" || d.is_error === true as unknown as string,
-              };
+            if (m.role !== "tool_call" || m.result !== undefined) continue;
+            const hit = rid ? m.callId === rid : m.name === d.name;
+            if (hit) {
+              updated[i] = { ...m, result: d.content, isError: isErr };
               break;
             }
           }
@@ -423,7 +437,19 @@ export function App() {
 
   // Connect SSE on mount + load sessions + load models + workdir + permission
   useEffect(() => {
-    const disconnect = connectSSE("/api/events", handleSSEEvent, setConnected);
+    const disconnect = connectSSE("/api/events", handleSSEEvent, (connected) => {
+      setConnected(connected);
+      if (!connected) {
+        droppedRef.current = true;
+      } else if (droppedRef.current) {
+        // 重连成功：重新对齐后端状态，弥补断线期间可能丢失的事件
+        droppedRef.current = false;
+        refreshSessions();
+        refreshWorkDir();
+        refreshPermission();
+        refreshContextUsage();
+      }
+    });
     refreshSessions();
     refreshModels();
     refreshWorkDir();
@@ -443,19 +469,37 @@ export function App() {
         showToast("请先新建或选择一个会话", "error");
         return;
       }
+      // 后端同一时刻只跑一个回合：任何会话运行期间都不允许再次发起，避免串台与 409。
+      if (busyRef.current) {
+        showToast("智能体正在运行，请稍候…", "error");
+        return;
+      }
       // 标记运行会话：本轮所有 SSE 事件与打字机都写入该会话缓冲
       runningSessionId.current = currentSessionId;
       busyRef.current = true;
-      const userMsg: ChatMessage = { _id: genId(), role: "user", content: message };
-      updateRunning((prev) => [...prev, userMsg]);
       setBusy(true);
       setAgentPhase("thinking");
+      const msgId = genId();
+      const userMsg: ChatMessage = { _id: msgId, role: "user", content: message };
+      updateRunning((prev) => [...prev, userMsg]);
+      // 确保后端活跃会话与当前所选一致（例如“别的会话运行中时切换过来”的场景），
+      // 否则消息会落到上一次激活的会话上。activate 走 CmdCh，FIFO 保证先激活后对话。
+      if (activatedIdRef.current !== currentSessionId) {
+        try {
+          await activateSession(currentSessionId);
+          activatedIdRef.current = currentSessionId;
+        } catch {
+          /* 忽略：activate 失败时交由 sendChat 的错误处理兜底 */
+        }
+      }
       try {
         await sendChat(message);
       } catch (err) {
         busyRef.current = false;
         setBusy(false);
         setAgentPhase("idle");
+        // 回滚乐观插入的用户消息：后端并未接收该消息
+        updateRunning((prev) => prev.filter((m) => !(m.role === "user" && m._id === msgId)));
         showToast(`发送失败：${err}`, "error");
       }
     },
@@ -472,6 +516,12 @@ export function App() {
   const handleSlashCommand = useCallback(
     async (cmd: string) => {
       const { head, name, rest } = parseSlashInput(cmd);
+      // 这些命令在后端要等当前回合结束（REPL 单循环）才执行；运行中提交会造成前后端不一致
+      // （例如 /clear 会立即清空本地缓冲，随后本轮剩余事件又写回）。故忙时直接拦下。
+      if (busyRef.current && (head === "/clear" || head === "/compact" || head === "/exit")) {
+        showToast("当前回合进行中，请稍后再试", "error");
+        return;
+      }
       try {
         if (head === "/context") {
           setShowContext(true);
@@ -516,10 +566,11 @@ export function App() {
       if (!permission) return;
       try {
         await sendPermission(permission.id, allow, reason);
+        // 仅在成功后关闭弹窗：失败时保留弹窗供重试，否则后端 WaitForPermission 会永久阻塞。
+        setPermission(null);
       } catch (err) {
         showToast(`权限响应失败：${err}`, "error");
       }
-      setPermission(null);
     },
     [permission, showToast]
   );
@@ -530,10 +581,11 @@ export function App() {
       if (!question) return;
       try {
         await respondQuestion(question.id, answer, cancelled);
+        // 仅在成功后关闭弹窗：失败时保留弹窗供重试，否则后端会永久等待该回答。
+        setQuestion(null);
       } catch (err) {
         showToast(`回答提交失败：${err}`, "error");
       }
-      setQuestion(null);
     },
     [question, showToast]
   );
@@ -547,38 +599,82 @@ export function App() {
       setBuffers((prev) => ({ ...prev, [meta.id]: [] }));
       setTurnCounts((prev) => ({ ...prev, [meta.id]: 0 }));
       setTodoPlan(null);
+      // 后端 new_session 命令会激活该会话；同步 ref 并让在途 worker 收敛到新目标
+      activatedIdRef.current = meta.id;
+      selectTarget.current = meta.id;
+      historyLoadedRef.current.add(meta.id); // 空会话无需加载历史
       await refreshSessions();
     } catch (err) {
       showToast(`创建会话失败：${err}`, "error");
     }
   }, [refreshSessions, showToast]);
 
-  const handleSelectSession = useCallback(async (id: string) => {
-    if (id === currentSessionId) return;
+  // selectSession 串行化地切换会话：无缓存时先只读拉取历史重建缓冲，再请求后端激活；
+  // 全程只处理“最新目标”，并发切换时丢弃过期结果，保证“最后请求的最后执行”，
+  // 从而让后端活跃会话稳定落在用户最终选择的会话上。
+  const selectSession = useCallback((id: string) => {
+    selectTarget.current = id;
     setCurrentSessionId(id);
-    // 切换会话后清空计划进度条：计划不随会话历史持久化，切回后将于该会话
-    // 下次调用 todo tool 时由后端重新推送。
+    // 计划不随会话历史持久化：切换后清空，待该会话下次调用 todo tool 时由后端重新推送。
     setTodoPlan(null);
 
-    // 已有缓存（含正在运行的会话）：保留实时视图，切回即恢复思考/流式与工具卡片。
-    if (buffersRef.current[id]) {
-      // 仅在空闲时回同步后端活跃会话（GET 会 swap 后端 State）；
-      // busy 时跳过 swap，避免打断正在运行的轮次上下文。
-      if (!busyRef.current) {
-        try { await loadSession(id); } catch { /* 忽略：仅用于同步后端活跃会话 */ }
-      }
-      return;
-    }
+    void (async () => {
+      if (selecting.current) return; // 已有 worker 在跑，它会读取最新目标
+      selecting.current = true;
+      try {
+        for (;;) {
+          const target = selectTarget.current;
+          if (!target) break;
 
-    // 无缓存：从后端加载（swap 活跃会话）并无损重建历史
-    try {
-      const record = await loadSession(id);
-      setBuffers((prev) => ({ ...prev, [id]: reconstructMessages(record.messages, genId) }));
-      setTurnCounts((prev) => ({ ...prev, [id]: record.turn_count || 0 }));
-    } catch (err) {
-      showToast(`加载会话失败：${err}`, "error");
-    }
-  }, [currentSessionId, showToast]);
+          // 历史未重建过才拉取（GET 只读）。用 historyLoadedRef 判断，避免乐观首条消息阻断加载。
+          if (!historyLoadedRef.current.has(target)) {
+            try {
+              const record = await loadSession(target);
+              // 拉取期间目标可能已变化：仅当仍是最新目标时应用，避免写入过期会话
+              if (selectTarget.current === target) {
+                const rebuilt = reconstructMessages(record.messages, genId);
+                setBuffers((prev) => {
+                  const existing = prev[target];
+                  // 已有乐观/实时消息时置于历史之后，避免丢失首条消息
+                  const merged = existing && existing.length ? [...rebuilt, ...existing] : rebuilt;
+                  return { ...prev, [target]: merged };
+                });
+                setTurnCounts((prev) => ({ ...prev, [target]: record.turn_count || 0 }));
+                historyLoadedRef.current.add(target);
+              }
+            } catch (err) {
+              if ((err as { status?: number }).status === 404) {
+                // 未落盘的空会话：视为已加载（空），稍后 activate 按空会话处理
+                historyLoadedRef.current.add(target);
+              } else {
+                showToast(`加载会话失败：${err}`, "error");
+              }
+            }
+          }
+
+          // 仍是最新目标且空闲时，确保后端活跃会话切换为该会话
+          if (selectTarget.current === target && !busyRef.current) {
+            try {
+              await activateSession(target);
+              activatedIdRef.current = target;
+            } catch {
+              /* 忽略：仅用于同步后端活跃会话 */
+            }
+          }
+
+          if (selectTarget.current === target) break; // 处理完最新目标，收工
+        }
+      } finally {
+        selecting.current = false;
+      }
+    })();
+  }, [genId, showToast]);
+
+  // handleSelectSession 供点击调用：选中当前会话是无操作，其余交给 selectSession。
+  const handleSelectSession = useCallback((id: string) => {
+    if (id === currentSessionId) return;
+    selectSession(id);
+  }, [currentSessionId, selectSession]);
 
   const handleDeleteSession = useCallback(async (id: string) => {
     if (!confirm("确定要删除这个会话吗？")) return;
@@ -615,20 +711,12 @@ export function App() {
     }
   }, [showToast]);
 
-  // Auto-select first session on initial load
+  // 首屏自动选中第一个会话；统一走 selectSession，保证“加载历史 + 激活后端”一致。
   useEffect(() => {
     if (!currentSessionId && sessions.length > 0) {
-      const id = sessions[0].id;
-      setCurrentSessionId(id);
-      // 首屏加载该会话历史并无损重建，避免首个会话显示空白
-      loadSession(id)
-        .then((record) => {
-          setBuffers((prev) => (prev[id] ? prev : { ...prev, [id]: reconstructMessages(record.messages, genId) }));
-          setTurnCounts((prev) => ({ ...prev, [id]: record.turn_count || 0 }));
-        })
-        .catch(() => { /* 忽略：首屏加载失败时保持空缓冲 */ });
+      selectSession(sessions[0].id);
     }
-  }, [sessions, currentSessionId]);
+  }, [sessions, currentSessionId, selectSession]);
 
   // ─── Model actions ───
 
@@ -729,7 +817,7 @@ export function App() {
       <div class="app-main">
         <TodoPlanProgress plan={todoPlan} />
         <StatusBar
-          status={{ messages, model, connected, busy, turnCount, pendingPermission: permission }}
+          status={{ messages, model, connected, busy: viewingRunning && busy, turnCount, pendingPermission: permission }}
           workDir={workDir}
         />
         <MessageList
@@ -756,7 +844,7 @@ export function App() {
         )}
         <Composer
           disabled={busy}
-          busy={busy}
+          busy={viewingRunning && busy}
           workDir={workDir}
           permissionMode={permissionConfig.mode}
           models={models}

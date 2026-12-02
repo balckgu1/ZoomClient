@@ -9,7 +9,7 @@ export type ChatMessage =
   | { _id: number; role: "user"; content: string }
   | { _id: number; role: "assistant"; content: string; streaming?: boolean }
   | { _id: number; role: "reasoning"; content: string }
-  | { _id: number; role: "tool_call"; name: string; args: string; result?: string; isError?: boolean }
+  | { _id: number; role: "tool_call"; callId?: string; name: string; args: string; result?: string; isError?: boolean }
   | { _id: number; role: "sub_agent"; prompt: string }
   | { _id: number; role: "hook_blocked"; tool: string; reason: string }
   | { _id: number; role: "system"; content: string };
@@ -55,6 +55,7 @@ export interface PersistedMessage {
   content?: unknown; // 字符串或工具结果数组
   tool_calls?: PersistedToolCall[];
   tool_call_id?: string;
+  is_error?: boolean;
   reasoning_content?: string;
 }
 

@@ -134,7 +134,7 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 				em.EmitSubAgent(prompt)
 				continue
 			}
-			em.EmitToolCall(tc.Name, formatArgsPreview(tc.Arguments))
+			em.EmitToolCall(tc.ID, tc.Name, formatArgsPreview(tc.Arguments))
 		}
 
 		// 检查本轮是否调用了 Todo 工具
@@ -190,7 +190,7 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 
 			// 渲染工具结果摘要
 			if preDecisions[resultIndex].ExitCode != hook.ExitBlock {
-				em.EmitToolResult(toolCalls[resultIndex].Name, result.Content, result.IsError)
+				em.EmitToolResult(toolCalls[resultIndex].ID, toolCalls[resultIndex].Name, result.Content, result.IsError)
 			}
 
 			// 如果调用了 todo 工具且成功，将最新计划面板渲染给用户
@@ -215,6 +215,7 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 				Role:       "tool",
 				Content:    persistedContent,
 				ToolCallID: toolCalls[resultIndex].ID,
+				IsError:    result.IsError,
 			})
 		}
 

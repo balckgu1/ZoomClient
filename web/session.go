@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"sync/atomic"
@@ -12,10 +13,11 @@ import (
 
 // Command 表示一条来自前端 HTTP 请求的上行命令
 type Command struct {
-	Action    string // "chat" | "clear" | "compact" | "exit" | "select_model" | "stop" | "set_workdir"
+	Action    string // "chat" | "clear" | "compact" | "exit" | "select_model" | "stop" | "set_workdir" | "activate_session" | "new_session"
 	Message   string // chat 命令的消息内容
 	ModelName string // select_model 命令的目标模型名
 	WorkDir   string // set_workdir 命令的目标工作目录
+	SessionID string // activate_session / new_session 命令的目标会话 ID
 }
 
 // Event 表示一条要推送给前端浏览器的 SSE 事件
@@ -30,13 +32,18 @@ type Session struct {
 	RecordID          string // 关联到 session.SessionRecord 的 ID
 	State             *fsm.State
 	Model             string
-	IsNew             bool          // 标记是否为新建会话
-	ExistingTitle     string        // 从已有会话加载时保留的原标题，用于后续保存时不被 "NewSession" 覆盖
-	ExistingCreatedAt time.Time     // 从已有会话加载时保留的创建时间
-	CmdCh             chan Command  // 接收前端 HTTP POST 发来的命令，由 main 消费
-	EventCh           chan Event    // 由 SseEmitter 写入事件，由 SSE HTTP handler 消费
-	Busy              atomic.Bool   // 标记 agentLoop 是否正在运行（供 /api/status 查询）
-	StopCh            chan struct{} // 在收到 stop 命令时关闭，用于中断正在运行的 agentLoop
+	IsNew             bool         // 标记是否为新建会话
+	ExistingTitle     string       // 从已有会话加载时保留的原标题，用于后续保存时不被 "NewSession" 覆盖
+	ExistingCreatedAt time.Time    // 从已有会话加载时保留的创建时间
+	CmdCh             chan Command // 接收前端 HTTP POST 发来的命令，由 main 消费
+	EventCh           chan Event   // 生产 sink：由 SseEmitter 等写入，RunEventHub 排空后 fan-out
+	// SSE 订阅 hub：每个连接一个订阅通道，多标签页各自收全量事件；
+	// 无订阅者时事件暂存 pending，供重连回放，避免生产者阻塞。
+	subMu   sync.Mutex
+	subs    map[chan Event]struct{}
+	pending []Event
+	Busy    atomic.Bool   // 标记 agentLoop 是否正在运行（供 /api/status 查询）
+	StopCh  chan struct{} // 在收到 stop 命令时关闭，用于中断正在运行的 agentLoop
 	// 权限交互（模仿 ApiAsker 的 pending map 模式）
 	permPending sync.Map // id -> chan permResponse
 	permIDSeq   atomic.Int64
@@ -68,6 +75,64 @@ func NewSession(id, model string) *Session {
 		State:   &fsm.State{Messages: []clients.Message{}, TurnCount: 0},
 		CmdCh:   make(chan Command, 16),
 		EventCh: make(chan Event, 256),
+		subs:    make(map[chan Event]struct{}),
+	}
+}
+
+// Subscribe 注册一个 SSE 订阅者，返回其专属事件通道（buffered 256）。
+// 注册时先把断线间隙积压的 pending 事件非阻塞回放给该订阅者，避免重连丢事件。
+func (s *Session) Subscribe() chan Event {
+	ch := make(chan Event, 256)
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	for _, evt := range s.pending {
+		select {
+		case ch <- evt:
+		default:
+		}
+	}
+	s.pending = nil
+	s.subs[ch] = struct{}{}
+	return ch
+}
+
+// Unsubscribe 注销订阅者（锁内删除，不 close，避免与 broadcast 竞争）。
+func (s *Session) Unsubscribe(ch chan Event) {
+	s.subMu.Lock()
+	delete(s.subs, ch)
+	s.subMu.Unlock()
+}
+
+// broadcast 非阻塞地把事件分发给所有订阅者；订阅者缓冲满则丢弃（不阻塞生产）。
+// 无订阅者时把事件存入 pending（上限 256，丢最旧），供下次 Subscribe 回放。
+func (s *Session) broadcast(evt Event) {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	if len(s.subs) == 0 {
+		s.pending = append(s.pending, evt)
+		if len(s.pending) > 256 {
+			s.pending = s.pending[len(s.pending)-256:]
+		}
+		return
+	}
+	for ch := range s.subs {
+		select {
+		case ch <- evt:
+		default:
+		}
+	}
+}
+
+// RunEventHub 持续排空 EventCh 并 fan-out 到各订阅者，使生产者（agentLoop）
+// 不会因无人消费而阻塞。ctx 取消时退出。
+func (s *Session) RunEventHub(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case evt := <-s.EventCh:
+			s.broadcast(evt)
+		}
 	}
 }
 

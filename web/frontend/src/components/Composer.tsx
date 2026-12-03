@@ -13,6 +13,8 @@ import { IconArrowUp, IconFolder, IconShield, IconStop } from "../lib/icons";
 interface Props {
   disabled: boolean;
   busy: boolean;
+  /** 停止请求已受理、回合尚未结束：禁用重复停止并继续保持发送锁 */
+  stopping: boolean;
   workDir: string;
   permissionMode: PermissionMode;
   models: ModelPreset[];
@@ -41,7 +43,7 @@ interface Props {
 // 让"我要说什么"和"这句话会在什么条件下执行"落在同一个视觉容器里。
 // 键入 "/" 时扩展框从板的上沿浮出，与板共用同一套圆角与发丝线，读作板的延伸。
 export function Composer({
-  disabled, busy, workDir, permissionMode, models, activeModel, contextUsage, skills, prefill,
+  disabled, busy, stopping, workDir, permissionMode, models, activeModel, contextUsage, skills, prefill,
   onSend, onSlashCommand, onStop,
   onOpenWorkDir, onOpenPermission, onSelectModel, onAddModel, onEditModel,
   onCompact, onOpenContext,
@@ -253,9 +255,9 @@ export function Composer({
               <button
                 class={`plate__send ${busy ? "plate__send--stop" : ""}`}
                 onClick={busy ? onStop : handleSubmit}
-                disabled={!busy && (!text.trim() || disabled)}
-                title={busy ? "停止生成" : "发送（Enter）"}
-                aria-label={busy ? "停止生成" : "发送"}
+                disabled={busy ? stopping : (!text.trim() || disabled)}
+                title={busy ? stopping ? "正在停止…" : "停止生成" : "发送（Enter）"}
+                aria-label={busy ? stopping ? "正在停止" : "停止生成" : "发送"}
               >
                 {busy ? <IconStop size={15} /> : <IconArrowUp size={16} />}
               </button>

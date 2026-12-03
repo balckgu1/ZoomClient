@@ -40,6 +40,23 @@ interface ToastItem {
   tone: ToastTone;
 }
 
+// mergeSessionLists 合并磁盘会话与仅存在于前端的空会话，供列表刷新和删除后重建共用。
+function mergeSessionLists(
+  remote: SessionMeta[],
+  previous: SessionMeta[],
+  unsaved: ReadonlySet<string>
+): SessionMeta[] {
+  const merged = [...remote];
+  const have = new Set(merged.map((s) => s.id));
+  for (const s of previous) {
+    if (unsaved.has(s.id) && !have.has(s.id)) {
+      merged.unshift(s);
+      have.add(s.id);
+    }
+  }
+  return merged;
+}
+
 export function App() {
   // 按会话维护独立的消息缓冲区：切换会话只改变"显示哪个缓冲"，不丢弃任何会话的实时状态。
   // 这是修复"切走再切回后工具调用/思考态丢失"的核心——旧实现用单一全局 messages 数组，
@@ -48,6 +65,9 @@ export function App() {
   const [turnCounts, setTurnCounts] = useState<Record<string, number>>({});
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
+  // stopping 表示停止请求已受理但当前回合尚未结束；此时仍禁止发送新消息。
+  const [stopping, setStopping] = useState(false);
+  const stoppingRef = useRef(false);
   const [model, setModel] = useState("");
   const [permission, setPermission] = useState<PermissionAsk | null>(null);
   // ask_user_question 提问弹窗：同一时刻最多一个待回答问题（工具串行执行）
@@ -73,6 +93,8 @@ export function App() {
   // historyLoads：各会话在途的历史加载 Promise。handleSend 先等它完成再追加乐观消息，
   // 避免后端已落盘该消息时"历史重建 + 乐观消息"合并出重复的首条用户气泡。
   const historyLoads = useRef<Map<string, Promise<void>>>(new Map());
+  // historyFailedRef：历史加载失败的会话；即使已是当前会话，也允许再次点击触发重试。
+  const historyFailedRef = useRef<Set<string>>(new Set());
   // unsavedNewRef：新建但尚未落盘的空会话 id 集合。后端 Save 跳过空会话，List 不返回它们，
   // 前端需保留这些条目，避免"新任务"后侧栏丢高亮。落盘（首轮保存）后从集合移除。
   const unsavedNewRef = useRef<Set<string>>(new Set());
@@ -207,15 +229,8 @@ export function App() {
       unsavedNewRef.current.forEach((id) => {
         if (have.has(id)) unsavedNewRef.current.delete(id);
       });
-      setSessions((prev) => {
-        const merged = [...remote];
-        const haveNow = new Set(merged.map((s) => s.id));
-        // 保留尚未落盘的新会话条目，避免后端列表刷新后侧栏丢高亮
-        for (const s of prev) {
-          if (unsavedNewRef.current.has(s.id) && !haveNow.has(s.id)) merged.unshift(s);
-        }
-        return merged;
-      });
+      // 保留尚未落盘的新会话条目，避免后端列表刷新后侧栏丢高亮
+      setSessions((prev) => mergeSessionLists(remote, prev, unsavedNewRef.current));
     } catch {
       // ignore
     }
@@ -311,21 +326,24 @@ export function App() {
         busyRef.current = true;
         setBusy(true);
         setAgentPhase("thinking");
-      } else if (!st.busy && !st.processing && busyRef.current) {
+      } else if (!st.busy && !st.processing && (busyRef.current || stoppingRef.current)) {
         // 后端空闲且无排队处理：done 事件被丢了，按后端事实解锁
         busyRef.current = false;
         setBusy(false);
+        stoppingRef.current = false;
+        setStopping(false);
         setAgentPhase("idle");
         setCurrentToolName("");
       } else if ((st.busy || st.processing) && busyRef.current) {
         // 后端仍在处理（如切换/新建会话的同步记忆抽取），保持忙碌指示，不误判结束
         setAgentPhase("thinking");
       }
-      // 恢复待决授权/提问弹窗（同一时刻至多一个，工具串行执行）
+      // 状态接口是完整快照：待决项已消失时必须清空本地弹窗，
+      // 否则断线期间被其它客户端处理的授权/提问会永久残留。
       const perm = st.pending_permissions?.[0];
-      if (perm) {
-        setPermission({ id: perm.id, tool: perm.tool, args: perm.args, reason: perm.reason });
-      }
+      setPermission(perm
+        ? { id: perm.id, tool: perm.tool, args: perm.args, reason: perm.reason }
+        : null);
       const q = st.pending_questions?.[0];
       if (q) {
         let options: string[] = [];
@@ -338,6 +356,8 @@ export function App() {
           id: q.id, question: q.question, header: q.header,
           options: Array.isArray(options) ? options : [],
         });
+      } else {
+        setQuestion(null);
       }
     } catch {
       // 后端不可达时保持现状，交由 SSE 重连流程处理
@@ -505,6 +525,8 @@ export function App() {
         flushStreaming();
         busyRef.current = false;
         setBusy(false);
+        stoppingRef.current = false;
+        setStopping(false);
         setAgentPhase("idle");
         setCurrentToolName("");
         // 轮次计数归属到运行会话
@@ -745,6 +767,7 @@ export function App() {
           // 加载 Promise 登记到 historyLoads：handleSend 会先等它完成再追加乐观消息，
           // 防止后端已落盘该消息时合并出重复的首条用户气泡。
           if (!historyLoadedRef.current.has(target)) {
+            historyFailedRef.current.delete(target);
             const load = (async () => {
               try {
                 const record = await loadSession(target);
@@ -765,6 +788,7 @@ export function App() {
                   // 未落盘的空会话：视为已加载（空），稍后 activate 按空会话处理
                   historyLoadedRef.current.add(target);
                 } else {
+                  historyFailedRef.current.add(target);
                   showToast(`加载会话失败：${err}`, "error");
                 }
               }
@@ -797,31 +821,52 @@ export function App() {
 
   // handleSelectSession 供点击调用：选中当前会话是无操作，其余交给 selectSession。
   const handleSelectSession = useCallback((id: string) => {
-    if (id === currentSessionId) return;
+    if (id === currentSessionId && !historyFailedRef.current.has(id)) return;
     selectSession(id);
   }, [currentSessionId, selectSession]);
 
   // handleDeleteSession 打开应用内确认弹窗（WebView2 下原生 confirm 不稳定）。
   // 真正删除在 confirmDeleteSession 中执行，保证可取消、可防连点。
   const handleDeleteSession = useCallback((id: string) => {
+    if (busyRef.current && runningSessionId.current === id) {
+      showToast("运行中的会话不可删除，请等待回合结束", "error");
+      return;
+    }
     setDeleteTarget(id);
-  }, []);
+  }, [showToast]);
 
   const confirmDeleteSession = useCallback(async () => {
     const id = deleteTarget;
     setDeleteTarget(null);
     if (!id) return;
+    // 弹窗打开后回合可能已由其它客户端启动，确认时必须再次校验运行态。
+    if (busyRef.current && runningSessionId.current === id) {
+      showToast("运行中的会话不可删除，请等待回合结束", "error");
+      return;
+    }
     try {
       await deleteSession(id);
+      // 空会话可能只存在于前端，删除后必须同步移除，否则下次刷新会将其重新合并。
+      unsavedNewRef.current.delete(id);
+      setSessions((prev) => prev.filter((s) => s.id !== id));
       // 清除该会话的前端缓存，避免残留
       setBuffers((prev) => { const n = { ...prev }; delete n[id]; return n; });
       setTurnCounts((prev) => { const n = { ...prev }; delete n[id]; return n; });
       if (id === currentSessionId) {
-        // Refresh and select latest
         const list = await fetchSessions();
-        setSessions(list || []);
-        if (list.length > 0) {
-          handleSelectSession(list[0].id);
+        const remote = list || [];
+        const remaining = mergeSessionLists(
+          remote,
+          sessions.filter((s) => s.id !== id),
+          unsavedNewRef.current
+        );
+        setSessions((prev) => mergeSessionLists(
+          remote,
+          prev.filter((s) => s.id !== id),
+          unsavedNewRef.current
+        ));
+        if (remaining.length > 0) {
+          handleSelectSession(remaining[0].id);
         } else {
           handleNewSession();
         }
@@ -831,7 +876,7 @@ export function App() {
     } catch (err) {
       showToast(`删除失败：${err}`, "error");
     }
-  }, [deleteTarget, currentSessionId, refreshSessions, handleSelectSession, handleNewSession, showToast]);
+  }, [deleteTarget, currentSessionId, sessions, refreshSessions, handleSelectSession, handleNewSession, showToast]);
 
   const handleRenameSession = useCallback(async (id: string, title: string) => {
     try {
@@ -920,17 +965,19 @@ export function App() {
     }
   }, [showToast]);
 
-  // Handle stop button
+  // 停止请求仅表示后端已收到信号；回合在下一个安全点退出后才算真正结束。
+  // 等待 done / 状态快照期间保持 busy，避免用户立即重发触发 409 或跨回合状态竞态。
   const handleStop = useCallback(async () => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    setStopping(true);
     try {
       await sendStop();
       flushStreaming();
-      busyRef.current = false;
-      setBusy(false);
-      setAgentPhase("idle");
-      setCurrentToolName("");
-      showToast("已停止生成");
+      showToast("正在停止生成…");
     } catch (err) {
+      stoppingRef.current = false;
+      setStopping(false);
       showToast(`停止失败：${err}`, "error");
     }
   }, [flushStreaming, showToast]);
@@ -953,6 +1000,7 @@ export function App() {
       <Sidebar
         sessions={sessions}
         currentId={currentSessionId}
+        runningId={busy ? runningSessionId.current : ""}
         connected={connected}
         workDir={workDir}
         onSelect={handleSelectSession}
@@ -1008,6 +1056,7 @@ export function App() {
         <Composer
           disabled={busy}
           busy={viewingRunning && busy}
+          stopping={viewingRunning && stopping}
           workDir={workDir}
           permissionMode={permissionConfig.mode}
           models={models}

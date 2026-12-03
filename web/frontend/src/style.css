@@ -314,8 +314,9 @@ button, input, textarea, select { font: inherit; color: inherit; }
   cursor: pointer;
   transition: color 0.14s, background 0.14s;
 }
-.sidebar__tool:hover { color: var(--fg-1); background: var(--ink-4); }
-.sidebar__tool--danger:hover { color: var(--red); }
+.sidebar__tool:hover:not(:disabled) { color: var(--fg-1); background: var(--ink-4); }
+.sidebar__tool:disabled { cursor: default; opacity: 0.35; }
+.sidebar__tool--danger:hover:not(:disabled) { color: var(--red); }
 
 .sidebar__rename {
   flex: 1;

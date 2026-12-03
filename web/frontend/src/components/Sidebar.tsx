@@ -8,6 +8,8 @@ import {
 interface SidebarProps {
   sessions: SessionMeta[];
   currentId: string;
+  // runningId 为正在执行回合的会话；其它空闲会话仍可正常删除
+  runningId: string;
   // connected 用于底部展示连接状态
   connected: boolean;
   // workDir 用于底部展示当前工作目录
@@ -49,6 +51,7 @@ function groupByWorkspace(sessions: SessionMeta[]) {
 export function Sidebar({
   sessions,
   currentId,
+  runningId,
   connected,
   workDir,
   onSelect,
@@ -161,7 +164,8 @@ export function Sidebar({
                       </button>
                       <button
                         class="sidebar__tool sidebar__tool--danger"
-                        title="删除"
+                        title={s.id === runningId ? "运行中的会话不可删除" : "删除"}
+                        disabled={s.id === runningId}
                         onClick={(e) => {
                           e.stopPropagation();
                           onDelete(s.id);

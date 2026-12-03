@@ -81,6 +81,13 @@ func NewExtractor(memoryDir string, em emitter.Emitter) *Extractor {
 	return &Extractor{memoryDir: memoryDir, em: em}
 }
 
+// PrimeCursor 把抽取游标直接对齐到给定消息序列末尾（不执行抽取）。
+// 用于会话切换/新建后：落盘历史已整体替换 state.Messages，若沿用旧游标，
+// 指纹失配会让 window() 把整段历史当增量重抽（日志中 window 全量的根因）。
+func (e *Extractor) PrimeCursor(messages []clients.Message) {
+	e.cursor.advance(messages)
+}
+
 // Run 阻塞执行一次增量抽取：算窗口 → skip 判定 → 抽取 → 推进游标。
 func (e *Extractor) Run(req ExtractionRequest, announce bool) {
 	window := e.cursor.window(req.Messages)

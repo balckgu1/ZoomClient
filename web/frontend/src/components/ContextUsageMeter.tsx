@@ -1,4 +1,4 @@
-import { useRef, useState } from "preact/hooks";
+import { useRef, useState, useEffect } from "preact/hooks";
 import type { ContextUsage } from "../types";
 
 // Props —— 上下文占用快照与主动压缩回调
@@ -29,6 +29,11 @@ export function ContextUsageMeter({ usage, onCompact, onOpenDetail }: Props) {
   const [open, setOpen] = useState(false);
   // closeTimer 延迟关闭定时器：进入面板时取消，避免面板闪闭
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // 卸载时清理延迟关闭定时器，避免对已卸载组件 setState
+  useEffect(() => () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+  }, []);
 
   const limit = usage ? usage.limit_bytes : 0;
   const loaded = !!usage && limit > 0;

@@ -197,3 +197,62 @@ export const IconSpark = (p: IconProps) => (
     <path d="M18.5 3v3M20 4.5h-3" />
   </Icon>
 );
+
+// ─── 工作台上下文栏 ───
+
+/** Git 分支：两个节点一条分叉线 */
+export const IconGitBranch = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="6" cy="6" r="2.5" />
+    <circle cx="6" cy="18" r="2.5" />
+    <circle cx="18" cy="8" r="2.5" />
+    <path d="M6 8.5v7M18 10.5c0 4-4 5-8 5" />
+  </Icon>
+);
+
+/** 刷新：环形箭头 */
+export const IconRefresh = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M21 12a9 9 0 1 1-2.6-6.3M21 4v5h-5" />
+  </Icon>
+);
+
+/** 右侧面板开关：带右栏的矩形 */
+export const IconPanelRight = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M15 4v16" />
+  </Icon>
+);
+
+/** 目标：同心圆靶心 */
+export const IconTarget = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <circle cx="12" cy="12" r="5" />
+    <circle cx="12" cy="12" r="1" />
+  </Icon>
+);
+
+/** 文件：折角文档 */
+export const IconFile = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <path d="M14 2v6h6" />
+  </Icon>
+);
+
+/** 待办圆圈：未开始项的空心圆 */
+export const IconCircle = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="8" />
+  </Icon>
+);
+
+/** 进行中：半填充圆（时钟式） */
+export const IconProgress = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="8" />
+    <path d="M12 8v4l2.5 2.5" />
+  </Icon>
+);

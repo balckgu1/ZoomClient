@@ -9,7 +9,10 @@ export type ChatMessage =
   | { _id: number; role: "user"; content: string }
   | { _id: number; role: "assistant"; content: string; streaming?: boolean }
   | { _id: number; role: "reasoning"; content: string }
-  | { _id: number; role: "tool_call"; callId?: string; name: string; args: string; result?: string; isError?: boolean }
+  | { _id: number; role: "tool_call"; callId?: string; name: string; args: string; result?: string; isError?: boolean;
+      // file 为写文件类调用的结构化摘要（路径+写入行数）。
+      // args 在历史重建时是截断预览，无法可靠解析，故在入库时单独提取。
+      file?: { path: string; lines: number } }
   | { _id: number; role: "sub_agent"; prompt: string }
   | { _id: number; role: "hook_blocked"; tool: string; reason: string }
   | { _id: number; role: "system"; content: string };
@@ -65,6 +68,25 @@ export interface SessionRecord extends SessionMeta {
   model: string;
 }
 
+// GET /api/status 的响应：运行态快照 + 待决交互。
+// SSE 广播在订阅缓冲满时非阻塞丢弃，前端重连/重载后据此恢复 busy 与弹窗。
+export interface RunStatus {
+  model: string;
+  turn_count: number;
+  busy: boolean;
+  // processing 为后端正在处理任意命令（含 activate/new/clear/compact 的阻塞记忆抽取）。
+  // busy 只覆盖回合运行期：仅 busy=false 且 processing=false 才表示后端真空闲。
+  processing?: boolean;
+  session_id: string;
+  // record_id 为当前激活会话的持久化 ID（与前端会话列表的 id 同口径）
+  record_id?: string;
+  workdir: string;
+  permission_mode: string;
+  pending_permissions?: PermissionAsk[];
+  // options 与 SSE 事件同构：JSON 字符串，前端自行解析
+  pending_questions?: { id: string; question: string; header: string; options: string }[];
+}
+
 // App state
 export interface AppState {
   messages: ChatMessage[];
@@ -99,6 +121,25 @@ export interface ModelsResponse {
 // GET /api/workdir 的响应体
 export interface WorkDirResponse {
   path: string;
+}
+
+// ─── Git 状态（GET /api/git/status）───
+
+// 单个变更文件：status 为 modified / added / deleted / renamed / untracked
+export interface GitFile {
+  path: string;
+  status: string;
+  added: number;
+  deleted: number;
+}
+
+// 工作目录的只读 git 快照；is_repo 为 false 时其余字段为零值
+export interface GitStatus {
+  is_repo: boolean;
+  branch: string;
+  files: GitFile[];
+  added: number;
+  deleted: number;
 }
 
 // ─── 权限管理 ───

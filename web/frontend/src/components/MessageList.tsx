@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback } from "preact/hooks";
+import { useEffect, useRef, useCallback, useMemo } from "preact/hooks";
 import type { ChatMessage } from "../types";
 import type { AgentPhase } from "./AgentStatus";
 import { UserMessage } from "./UserMessage";
@@ -6,6 +6,8 @@ import { AssistantMessage } from "./AssistantMessage";
 import { ReasoningBlock } from "./ReasoningBlock";
 import { ToolCallCard } from "./ToolCallCard";
 import { AgentStatus } from "./AgentStatus";
+import { FileChangesCard } from "./FileChangesCard";
+import { collectTurnChanges } from "../lib/changes";
 import {
   IconBook, IconBug, IconHammer, IconPulse, IconAlert, IconBot,
 } from "../lib/icons";
@@ -15,6 +17,8 @@ interface Props {
   messages: ChatMessage[];
   agentPhase: AgentPhase;
   toolName?: string;
+  // sessionId 当前展示的会话 id：切换时复位跟随滚动状态并定位到底部
+  sessionId?: string;
   // onSuggestion 点击空状态推荐卡片时触发，直接把起始提示词发送给智能体
   onSuggestion?: (prompt: string) => void;
 }
@@ -97,32 +101,17 @@ function renderMessage(msg: ChatMessage) {
   }
 }
 
-// messageWeight 返回一条消息的内容量，用于驱动"跟随滚动"。
-// 打字机与流式更新只改 content、不改数组长度，仅靠 messages.length 无法感知内容增长。
-function messageWeight(msg: ChatMessage): number {
-  switch (msg.role) {
-    case "user":
-    case "assistant":
-    case "reasoning":
-    case "system":
-      return msg.content.length;
-    case "tool_call":
-      return msg.args.length + (msg.result?.length ?? 0);
-    case "sub_agent":
-      return msg.prompt.length;
-    case "hook_blocked":
-      return msg.reason.length;
-    default:
-      return 0;
-  }
-}
-
-export function MessageList({ messages, agentPhase, toolName, onSuggestion }: Props) {
+export function MessageList({ messages, agentPhase, toolName, sessionId, onSuggestion }: Props) {
   const listRef = useRef<HTMLElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
   const userScrolledUp = useRef(false);
 
-  // followKey 为最后一条消息的内容量：流式期间它逐帧变化，用来触发跟随滚动。
-  const followKey = messages.length > 0 ? messageWeight(messages[messages.length - 1]) : 0;
+  // 回合文件变更汇总：按 afterId 索引，渲染时插在对应消息之后
+  const turnChanges = useMemo(() => collectTurnChanges(messages), [messages]);
+  const changesByAfterId = useMemo(
+    () => new Map(turnChanges.map((tc) => [tc.afterId, tc])),
+    [turnChanges]
+  );
 
   // 判断用户是否在底部附近（距离底部 80px 以内视为"在底部"）
   const isNearBottom = useCallback(() => {
@@ -142,22 +131,32 @@ export function MessageList({ messages, agentPhase, toolName, onSuggestion }: Pr
     return () => el.removeEventListener("scroll", handleScroll);
   }, [isNearBottom]);
 
-  // 自动滚动：仅在用户处于底部附近时触发。
-  //
-  // 依赖里必须带上 followKey，否则流式打字期间数组长度不变、effect 不重跑，
-  // 视口会停在原处而文字在下面继续变长（表现为"字在长、视口不跟"）。
-  // 这里直接写 scrollTop 而不是 scrollIntoView({behavior:"smooth"})：后者每帧启动一次
+  // 切换会话：复位跟随状态并定位到底部（不同会话的滚动位置互不牵连）
+  useEffect(() => {
+    userScrolledUp.current = false;
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [sessionId]);
+
+  // 自动滚动：观察内容容器的高度变化（打字机揭示、新消息、卡片展开都会触发），
+  // 仅在用户处于底部附近时跟随。打字机已下沉到消息组件本地播放，App 不再逐帧
+  // 重渲染，这里用 ResizeObserver 替代"依赖内容量 key 的 effect"感知增长。
+  // 直接写 scrollTop 而不是 scrollIntoView({behavior:"smooth"})：后者每帧启动一次
   // 平滑滚动动画，高频调用会互相打断，反而更抖。
   useEffect(() => {
-    if (userScrolledUp.current) return;
     const el = listRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [messages.length, followKey, agentPhase, toolName]);
+    const inner = innerRef.current;
+    if (!el || !inner) return;
+    const ro = new ResizeObserver(() => {
+      if (!userScrolledUp.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, []);
 
   return (
     <main class="thread" ref={listRef}>
-      <div class="thread__inner">
+      <div class="thread__inner" ref={innerRef}>
         {/* 空状态：起点卡 2×2 + 一句 "/" 提示 */}
         {messages.length === 0 && agentPhase === "idle" && (
           <div class="empty">
@@ -187,7 +186,13 @@ export function MessageList({ messages, agentPhase, toolName, onSuggestion }: Pr
           </div>
         )}
 
-        {messages.map((msg) => renderMessage(msg))}
+        {messages.flatMap((msg) => {
+          const node = renderMessage(msg);
+          const tc = changesByAfterId.get(msg._id);
+          return tc
+            ? [node, <FileChangesCard key={`fc-${tc.afterId}`} changes={tc} />]
+            : [node];
+        })}
         <AgentStatus phase={agentPhase} toolName={toolName} />
         {/* 尾部占位：保留 flex gap 带来的底部留白（滚动定位已改为直接设置 scrollTop） */}
         <div />

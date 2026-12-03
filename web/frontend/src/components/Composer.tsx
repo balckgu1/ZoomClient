@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from "preact/hooks";
+import { useState, useRef, useCallback, useEffect } from "preact/hooks";
 import type { JSX } from "preact";
 import type { ContextUsage, ModelPreset, PermissionMode, SkillMeta } from "../types";
 import { ModelSelector } from "./ModelSelector";
@@ -20,8 +20,10 @@ interface Props {
   contextUsage: ContextUsage | null;
   /** 后端已加载的技能目录，驱动 "/" 扩展框的技能分区 */
   skills: SkillMeta[];
-  onSend: (message: string) => void;
-  onSlashCommand: (cmd: string) => void;
+  /** 外部回填文本（技能面板"使用"）；seq 变化时应用并聚焦 */
+  prefill: { text: string; seq: number } | null;
+  onSend: (message: string) => boolean | Promise<boolean>;
+  onSlashCommand: (cmd: string) => boolean | Promise<boolean>;
   onStop: () => void;
   onOpenWorkDir: () => void;
   onOpenPermission: () => void;
@@ -39,7 +41,7 @@ interface Props {
 // 让"我要说什么"和"这句话会在什么条件下执行"落在同一个视觉容器里。
 // 键入 "/" 时扩展框从板的上沿浮出，与板共用同一套圆角与发丝线，读作板的延伸。
 export function Composer({
-  disabled, busy, workDir, permissionMode, models, activeModel, contextUsage, skills,
+  disabled, busy, workDir, permissionMode, models, activeModel, contextUsage, skills, prefill,
   onSend, onSlashCommand, onStop,
   onOpenWorkDir, onOpenPermission, onSelectModel, onAddModel, onEditModel,
   onCompact, onOpenContext,
@@ -58,6 +60,25 @@ export function Composer({
   const permMeta = permissionModeMeta(permissionMode);
   const allItems = buildSlashItems(skills);
 
+  // 外部回填（技能面板"使用"）：seq 变化时写入文本、量高并聚焦到末尾
+  const prefillSeq = prefill?.seq ?? 0;
+  useEffect(() => {
+    if (!prefill || prefillSeq === 0) return;
+    setText(prefill.text);
+    setEscDismissed(false);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight}px`;
+      el.focus();
+      const pos = el.value.length;
+      el.setSelectionRange(pos, pos);
+    });
+    // 只依赖 seq：同一 seq 内文本对象变化不应重复回填
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefillSeq]);
+
   // ── 扩展框可见性判定 ──
   // 只在"整段输入就是一个尚未写完的斜杠词"时展开：一旦敲入空格说明用户已在描述任务，
   // 此时再弹菜单只会遮挡输入。
@@ -74,12 +95,14 @@ export function Composer({
     el.style.height = `${el.scrollHeight}px`;
   }, []);
 
-  // handleSubmit 区分斜杠命令与普通消息，提交后清空并复位输入板高度
-  const handleSubmit = useCallback(() => {
+  // handleSubmit 区分斜杠命令与普通消息。
+  // 只有提交真正成功才清空输入板：被拒发（未选会话/运行中）或发送失败时保留草稿，
+  // 避免用户写了一半的内容因为一次拦截而丢失。
+  const handleSubmit = useCallback(async () => {
     const trimmed = text.trim();
     if (!trimmed || disabled) return;
-    if (trimmed.startsWith("/")) onSlashCommand(trimmed);
-    else onSend(trimmed);
+    const ok = trimmed.startsWith("/") ? await onSlashCommand(trimmed) : await onSend(trimmed);
+    if (ok === false) return;
     setText("");
     setActiveIdx(0);
     setEscDismissed(false);
@@ -92,10 +115,14 @@ export function Composer({
   // 因为选中技能只是选定了"用哪本手册"，用户还需要说清要用它做什么。
   const pickItem = useCallback((item: SlashItem) => {
     if (item.kind === "command") {
-      setText("");
-      setEscDismissed(false);
-      if (textareaRef.current) textareaRef.current.style.height = "auto";
-      onSlashCommand(`/${item.name}`);
+      // 命令执行成功才清空（忙时拦截等失败场景保留输入）
+      void (async () => {
+        const ok = await onSlashCommand(`/${item.name}`);
+        if (ok === false) return;
+        setText("");
+        setEscDismissed(false);
+        if (textareaRef.current) textareaRef.current.style.height = "auto";
+      })();
       return;
     }
     setText(`/${item.name} `);
@@ -172,6 +199,8 @@ export function Composer({
         <div class={`plate ${focused ? "is-focused" : ""} ${busy ? "is-busy" : ""}`}>
           <textarea
             ref={textareaRef}
+            id="composer-input"
+            name="composer-input"
             class="plate__input"
             placeholder={busy ? "智能体正在工作，可以先把下一步想清楚…" : disabled ? "另一会话运行中，可先起草下一步…" : "说说你想让它做什么"}
             value={text}

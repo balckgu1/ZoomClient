@@ -2,27 +2,31 @@ import { useState, useEffect, useCallback, useRef } from "preact/hooks";
 import type {
   ChatMessage, PermissionAsk, SSEEvent, SessionMeta, ModelPreset,
   PermissionConfig, PermissionMode, ContextUsage, SkillMeta, TodoPlan,
-  ContextTimelineHead, UserQuestion,
+  ContextTimelineHead, UserQuestion, GitStatus,
 } from "../types";
 import type { AgentPhase } from "./AgentStatus";
 import { connectSSE } from "../lib/sse";
 import { reconstructMessages } from "../lib/history";
+import { extractFileOp } from "../lib/changes";
 import { findSkill, parseSlashInput, skillPrompt } from "../lib/slash";
 import {
   sendChat, sendClear, sendCompact, sendExit, sendStop, sendPermission, respondQuestion,
   fetchSessions, createSession, loadSession, activateSession, deleteSession, renameSession,
   fetchModels, addModel, selectModel, updateModel,
   fetchWorkDir, setWorkDir, fetchPermissionConfig, updatePermissionConfig,
-  fetchContextUsage, fetchSkills,
+  fetchContextUsage, fetchContextTimeline, fetchSkills, fetchGitStatus, fetchStatus, API_BASE,
 } from "../lib/api";
 import { StatusBar } from "./StatusBar";
 import { MessageList } from "./MessageList";
 import { Composer } from "./Composer";
 import { PermissionDialog } from "./PermissionDialog";
 import { QuestionDialog } from "./QuestionDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { WorkDirPanel } from "./WorkDirPanel";
 import { PermissionPanel } from "./PermissionPanel";
 import { Sidebar } from "./Sidebar";
+import { ContextRail } from "./ContextRail";
+import { SkillsPanel } from "./SkillsPanel";
 import { TodoPlanProgress } from "./TodoPlanProgress";
 import { ContextPanel } from "./ctx/ContextPanel";
 import { IconAlert, IconCheck, IconSpark } from "../lib/icons";
@@ -66,6 +70,12 @@ export function App() {
   // historyLoadedRef：已完成历史重建的会话集合。用“是否加载过”而非“buffer 是否存在”判断，
   // 避免“点开会话立刻发送”产生的乐观消息阻断历史加载。
   const historyLoadedRef = useRef<Set<string>>(new Set());
+  // historyLoads：各会话在途的历史加载 Promise。handleSend 先等它完成再追加乐观消息，
+  // 避免后端已落盘该消息时"历史重建 + 乐观消息"合并出重复的首条用户气泡。
+  const historyLoads = useRef<Map<string, Promise<void>>>(new Map());
+  // unsavedNewRef：新建但尚未落盘的空会话 id 集合。后端 Save 跳过空会话，List 不返回它们，
+  // 前端需保留这些条目，避免"新任务"后侧栏丢高亮。落盘（首轮保存）后从集合移除。
+  const unsavedNewRef = useRef<Set<string>>(new Set());
   // droppedRef：SSE 是否经历过断线，用于在重连成功时重新对齐后端状态。
   const droppedRef = useRef(false);
   // Toast 队列：多条提示排队依次展示。
@@ -75,6 +85,16 @@ export function App() {
 
   // skills 为后端已加载的技能目录，驱动输入框 "/" 扩展框的技能分区
   const [skills, setSkills] = useState<SkillMeta[]>([]);
+  // showSkills 控制技能目录模态面板
+  const [showSkills, setShowSkills] = useState(false);
+  // skillsPrefill 从技能面板"使用"回填输入框的文本；seq 保证重复点击同一技能也生效
+  const [skillsPrefill, setSkillsPrefill] = useState<{ text: string; seq: number } | null>(null);
+
+  // 右侧上下文栏：git 快照 + 展开态（展开态持久化到 localStorage）
+  const [git, setGit] = useState<GitStatus | null>(null);
+  const [railOpen, setRailOpen] = useState<boolean>(() => {
+    try { return localStorage.getItem("zc.rail") !== "0"; } catch { return true; }
+  });
 
   // Session state
   const [sessions, setSessions] = useState<SessionMeta[]>([]);
@@ -95,6 +115,8 @@ export function App() {
   // 控制面板模态框的显示
   const [showWorkDir, setShowWorkDir] = useState(false);
   const [showPermission, setShowPermission] = useState(false);
+  // deleteTarget 为待删除确认的会话 id（null 表示无待确认删除）
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
   // Agent phase state (for status indicator)
   const [agentPhase, setAgentPhase] = useState<AgentPhase>("idle");
@@ -111,14 +133,9 @@ export function App() {
   // 仅当模型实际使用了 todo tool 时为非空，此时顶部渲染计划进度条；否则为 null 不显示。
   const [todoPlan, setTodoPlan] = useState<TodoPlan | null>(null);
 
-  // Typewriter effect refs
-  //
-  // 打字机按消息 _id 定位目标消息而不是数组下标：下标在并发追加（reasoning / tool_call）
-  // 或 /clear 清空之后会失效，把内容写到别的消息行上；按 id 更新天然幂等，也不会写错位置。
-  const typewriterTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pendingText = useRef<string>("");
-  const currentIndex = useRef<number>(0);
-  const streamingMsgId = useRef<number>(-1);
+  // 打字机播放已下沉到 AssistantMessage 组件内部（本地 state 逐字揭示），
+  // App 只在 assistant / tool_call / done / stop 时更新一次缓冲，
+  // 不再持有定时器——既消除了"延迟启动与 finish 竞态"，也避免每 16ms 全树重渲染。
 
   // Message ID counter for stable React keys
   const nextMsgId = useRef(0);
@@ -128,7 +145,7 @@ export function App() {
   useEffect(() => { buffersRef.current = buffers; }, [buffers]);
 
   // updateRunning 把一次消息变更应用到"运行会话"的缓冲区。
-  // SSE 事件与打字机都通过它写入，保证运行会话的内容不会串到当前正在查看的其它会话。
+  // SSE 事件通过它写入，保证运行会话的内容不会串到当前正在查看的其它会话。
   const updateRunning = useCallback((fn: (msgs: ChatMessage[]) => ChatMessage[]) => {
     const sid = runningSessionId.current;
     if (!sid) return;
@@ -144,30 +161,16 @@ export function App() {
   const displayPhase: AgentPhase = viewingRunning ? agentPhase : "idle";
   const displayTool = viewingRunning ? currentToolName : "";
 
-  // withAssistantContent 把 _id 匹配的 assistant 消息内容替换为指定文本。
-  // 目标已被移除（例如打字机播放期间执行了 /clear）时原样返回，调用方无需额外判断。
-  const withAssistantContent = useCallback(
-    (msgs: ChatMessage[], id: number, content: string, streaming: boolean): ChatMessage[] =>
-      msgs.map((m): ChatMessage => (m.role === "assistant" && m._id === id ? { ...m, content, streaming } : m)),
-    []
-  );
-
-  // Finish typewriter: flush remaining text immediately
-  const finishTypewriter = useCallback(() => {
-    if (typewriterTimer.current) {
-      clearInterval(typewriterTimer.current);
-      typewriterTimer.current = null;
-    }
-    const remaining = pendingText.current;
-    const idx = currentIndex.current;
-    const msgId = streamingMsgId.current;
-    if (msgId > 0 && idx < remaining.length) {
-      updateRunning((prev) => withAssistantContent(prev, msgId, remaining, false));
-    }
-    currentIndex.current = 0;
-    pendingText.current = "";
-    streamingMsgId.current = -1;
-  }, [updateRunning, withAssistantContent]);
+  // flushStreaming 立即结束运行会话中所有在播的打字机：
+  // 把 streaming 标记置 false，AssistantMessage 收到后一次性展示全文。
+  // 在 tool_call / done / stop 时调用，保证后续内容不会排在未播完的文本前面。
+  const flushStreaming = useCallback(() => {
+    updateRunning((prev) =>
+      prev.some((m) => m.role === "assistant" && m.streaming)
+        ? prev.map((m): ChatMessage => (m.role === "assistant" && m.streaming ? { ...m, streaming: false } : m))
+        : prev
+    );
+  }, [updateRunning]);
 
   // showToast 入队一条轻提示。tone 缺省为 info，只有明确的成败才需要指定。
   const showToast = useCallback((text: string, tone: ToastTone = "info") => {
@@ -198,7 +201,21 @@ export function App() {
   const refreshSessions = useCallback(async () => {
     try {
       const list = await fetchSessions();
-      setSessions(list || []);
+      const remote = list || [];
+      // 已落盘的会话从"未落盘新会话"集合移除
+      const have = new Set(remote.map((s) => s.id));
+      unsavedNewRef.current.forEach((id) => {
+        if (have.has(id)) unsavedNewRef.current.delete(id);
+      });
+      setSessions((prev) => {
+        const merged = [...remote];
+        const haveNow = new Set(merged.map((s) => s.id));
+        // 保留尚未落盘的新会话条目，避免后端列表刷新后侧栏丢高亮
+        for (const s of prev) {
+          if (unsavedNewRef.current.has(s.id) && !haveNow.has(s.id)) merged.unshift(s);
+        }
+        return merged;
+      });
     } catch {
       // ignore
     }
@@ -245,6 +262,16 @@ export function App() {
     }
   }, []);
 
+  // refreshCtxHead 拉取上下文洞察头部快照。与 refreshContextUsage 一样属于
+  // "会话级"状态：切换/激活会话后必须重拉，否则右栏与洞察面板会残留上一会话的数据。
+  const refreshCtxHead = useCallback(async () => {
+    try {
+      setCtxHead(await fetchContextTimeline());
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // refreshSkills 拉取已加载的技能目录（GET /api/skills），驱动 "/" 扩展框。
   // skill 属于可选能力：目录拉取失败时保持空列表即可，不打扰用户。
   const refreshSkills = useCallback(async () => {
@@ -256,36 +283,83 @@ export function App() {
     }
   }, []);
 
-  // Start typewriter effect for a given assistant message (按 _id 定位)
-  const startTypewriter = useCallback((fullText: string, msgId: number) => {
-    // Clear any existing timer
-    if (typewriterTimer.current) clearInterval(typewriterTimer.current);
-    pendingText.current = fullText;
-    currentIndex.current = 0;
-    streamingMsgId.current = msgId;
-    setAgentPhase("streaming");
+  // refreshGit 拉取工作目录的只读 git 快照，驱动右侧上下文栏。
+  // 非仓库/后端未就绪时保持 null，右栏渲染对应空态。
+  const refreshGit = useCallback(async () => {
+    try {
+      setGit(await fetchGitStatus());
+    } catch {
+      // ignore
+    }
+  }, []);
 
-    // 批处理：~16ms 一个 tick，每 tick 按视觉速度推进多个字符、只 setState 一次，
-    // 避免逐字符更新带来的高频全量重渲染。
-    const msPerChar = fullText.length > 1000 ? 5 : fullText.length > 500 ? 8 : 15;
-    const perTick = Math.max(1, Math.round(16 / msPerChar));
-
-    typewriterTimer.current = setInterval(() => {
-      const text = pendingText.current;
-      const next = Math.min(text.length, currentIndex.current + perTick);
-      currentIndex.current = next;
-      if (next >= text.length) {
-        // Done streaming
-        if (typewriterTimer.current) clearInterval(typewriterTimer.current);
-        typewriterTimer.current = null;
-        updateRunning((prev) => withAssistantContent(prev, msgId, text, false));
-        streamingMsgId.current = -1;
+  // recoverRunState 以后端 /api/status 为准对齐运行态。
+  // SSE 广播在订阅缓冲满时非阻塞丢弃：done 丢失会让前端永久卡 busy，
+  // permission_ask / user_question 丢失会让后端永久等待一个前端从未看到的弹窗。
+  // 首屏、重连与 busy 看门狗都调用本函数兜底恢复。
+  //
+  // busy 只覆盖回合运行期；activate/new/clear/compact 的阻塞记忆抽取期间 busy=false
+  // 但 processing=true。仅当两者都为空时才判定"后端真空闲"并解锁，
+  // 否则会把"卡在命令里"误判为"任务已结束"（bug：输入后任务直接结束）。
+  const recoverRunState = useCallback(async () => {
+    try {
+      const st = await fetchStatus();
+      const rid = st.record_id || "";
+      if (st.busy && rid) {
+        // 页面重载/断线期间回合仍在跑：恢复运行会话标记，让后续事件有处可写
+        runningSessionId.current = rid;
+        busyRef.current = true;
+        setBusy(true);
+        setAgentPhase("thinking");
+      } else if (!st.busy && !st.processing && busyRef.current) {
+        // 后端空闲且无排队处理：done 事件被丢了，按后端事实解锁
+        busyRef.current = false;
+        setBusy(false);
         setAgentPhase("idle");
-        return;
+        setCurrentToolName("");
+      } else if ((st.busy || st.processing) && busyRef.current) {
+        // 后端仍在处理（如切换/新建会话的同步记忆抽取），保持忙碌指示，不误判结束
+        setAgentPhase("thinking");
       }
-      updateRunning((prev) => withAssistantContent(prev, msgId, text.slice(0, next), true));
-    }, 16);
-  }, [updateRunning, withAssistantContent]);
+      // 恢复待决授权/提问弹窗（同一时刻至多一个，工具串行执行）
+      const perm = st.pending_permissions?.[0];
+      if (perm) {
+        setPermission({ id: perm.id, tool: perm.tool, args: perm.args, reason: perm.reason });
+      }
+      const q = st.pending_questions?.[0];
+      if (q) {
+        let options: string[] = [];
+        try {
+          options = JSON.parse(q.options);
+        } catch {
+          options = [];
+        }
+        setQuestion({
+          id: q.id, question: q.question, header: q.header,
+          options: Array.isArray(options) ? options : [],
+        });
+      }
+    } catch {
+      // 后端不可达时保持现状，交由 SSE 重连流程处理
+    }
+  }, []);
+
+  // busy 看门狗：运行期间每 10s 对一次后端状态，
+  // 即使 SSE 连着但 done 被丢弃，也能在有限时间内解锁而不是永久卡死。
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setInterval(() => { void recoverRunState(); }, 10000);
+    return () => clearInterval(timer);
+  }, [busy, recoverRunState]);
+
+  // toggleRail 切换右栏并持久化偏好
+  const toggleRail = useCallback(() => {
+    setRailOpen((open) => {
+      const next = !open;
+      try { localStorage.setItem("zc.rail", next ? "1" : "0"); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
 
   // Handle incoming SSE events
   const handleSSEEvent = useCallback((evt: SSEEvent) => {
@@ -337,6 +411,7 @@ export function App() {
         // 工作目录切换成功后由后端回推，更新本地显示
         setWorkDirState(d.path || "");
         showToast(`工作目录已切换：${d.path || ""}`, "ok");
+        refreshGit();
       } else if (event === "context_usage") {
         // 上下文占用快照：后端每轮/压缩/清空后推送，驱动右下角指示器
         const usage = d.usage as unknown as ContextUsage | undefined;
@@ -366,24 +441,31 @@ export function App() {
     if (evt.ch === "agent") {
       const type = d.type;
       if (type === "assistant") {
-        // Finish any ongoing typewriter first
-        finishTypewriter();
-        const fullText = d.content;
-        // 先构造好消息（含唯一 _id）再入队，然后单独启动打字机。
-        // setState 的 updater 必须是纯函数：在里面调 genId() 或 setTimeout 属于副作用，
-        // 一旦被重复执行（重渲染、未来的并发/重放）就会重复计时甚至写重复消息。
-        const msgId = genId();
-        const msg: ChatMessage = { _id: msgId, role: "assistant", content: "", streaming: true };
+        // 先结束上一条在播的打字机，再一次性入队全文。
+        // 逐字播放由 AssistantMessage 组件本地完成，App 不再持有定时器，
+        // 事件密集到达（如重连回放）时也不会出现"空气泡/播放在 done 之后"的竞态。
+        flushStreaming();
+        const msg: ChatMessage = {
+          _id: genId(), role: "assistant", content: d.content, streaming: true,
+        };
         updateRunning((prev) => [...prev, msg]);
-        // 等这次更新渲染出来后再开始逐字播放
-        setTimeout(() => startTypewriter(fullText, msgId), 0);
+        setAgentPhase("streaming");
       } else if (type === "reasoning") {
         const msg: ChatMessage = { _id: genId(), role: "reasoning", content: d.content };
         updateRunning((prev) => [...prev, msg]);
         setAgentPhase("thinking");
       } else if (type === "tool_call") {
-        finishTypewriter();
-        const msg: ChatMessage = { _id: genId(), role: "tool_call", callId: d.id, name: d.name, args: d.args };
+        flushStreaming();
+        // 文件摘要由后端从完整参数提取后随事件附带（args 是 120 字符截断预览，
+        // 写文件类参数必然超长、无法解析）；旧后端无 file 字段时回退尝试解析 args。
+        const rawFile = (evt.data as Record<string, unknown>).file as
+          | { path?: unknown; lines?: unknown } | undefined;
+        const file = rawFile && typeof rawFile.path === "string"
+          ? { path: rawFile.path, lines: typeof rawFile.lines === "number" ? rawFile.lines : 0 }
+          : extractFileOp(d.name, d.args) ?? undefined;
+        const msg: ChatMessage = {
+          _id: genId(), role: "tool_call", callId: d.id, name: d.name, args: d.args, file,
+        };
         updateRunning((prev) => [...prev, msg]);
         setAgentPhase("handling");
         setCurrentToolName(d.name || "");
@@ -420,7 +502,7 @@ export function App() {
         const items = Array.isArray(rawItems) ? rawItems as TodoPlan["items"] : [];
         setTodoPlan(items.length > 0 ? { items } : null);
       } else if (type === "done") {
-        finishTypewriter();
+        flushStreaming();
         busyRef.current = false;
         setBusy(false);
         setAgentPhase("idle");
@@ -431,13 +513,15 @@ export function App() {
           setTurnCounts((prev) => ({ ...prev, [sid]: (prev[sid] ?? 0) + 1 }));
         }
         refreshSessions();
+        // 回合结束后刷新 git 快照：本轮的文件写入应反映到右栏变更列表
+        refreshGit();
       }
     }
-  }, [showToast, refreshSessions, finishTypewriter, startTypewriter, updateRunning]);
+  }, [showToast, refreshSessions, refreshGit, flushStreaming, updateRunning]);
 
   // Connect SSE on mount + load sessions + load models + workdir + permission
   useEffect(() => {
-    const disconnect = connectSSE("/api/events", handleSSEEvent, (connected) => {
+    const disconnect = connectSSE(API_BASE + "/api/events", handleSSEEvent, (connected) => {
       setConnected(connected);
       if (!connected) {
         droppedRef.current = true;
@@ -448,6 +532,9 @@ export function App() {
         refreshWorkDir();
         refreshPermission();
         refreshContextUsage();
+        refreshCtxHead();
+        refreshGit();
+        void recoverRunState();
       }
     });
     refreshSessions();
@@ -455,30 +542,37 @@ export function App() {
     refreshWorkDir();
     refreshPermission();
     refreshContextUsage();
+    refreshCtxHead();
     refreshSkills();
+    refreshGit();
+    void recoverRunState();
     return disconnect;
-  }, [handleSSEEvent, refreshSessions, refreshModels, refreshWorkDir, refreshPermission, refreshContextUsage, refreshSkills]);
+  }, [handleSSEEvent, refreshSessions, refreshModels, refreshWorkDir, refreshPermission, refreshContextUsage, refreshCtxHead, refreshSkills, refreshGit, recoverRunState]);
 
-  // Send a chat message
+  // Send a chat message.
+  // 返回是否真正提交成功：Composer 据此决定清空还是保留草稿（拒发/失败不丢输入）。
   const handleSend = useCallback(
-    async (message: string) => {
+    async (message: string): Promise<boolean> => {
       // 没有选中会话时必须拦下：updateRunning 依赖 runningSessionId，空 id 会直接
       // 丢弃本轮所有事件，而后端仍会跑完一整轮（白烧 token），用户看到的是
       // "消息发出去了但界面毫无反应"。
       if (!currentSessionId) {
         showToast("请先新建或选择一个会话", "error");
-        return;
+        return false;
       }
       // 后端同一时刻只跑一个回合：任何会话运行期间都不允许再次发起，避免串台与 409。
       if (busyRef.current) {
         showToast("智能体正在运行，请稍候…", "error");
-        return;
+        return false;
       }
-      // 标记运行会话：本轮所有 SSE 事件与打字机都写入该会话缓冲
+      // 标记运行会话：本轮所有 SSE 事件都写入该会话缓冲
       runningSessionId.current = currentSessionId;
       busyRef.current = true;
       setBusy(true);
       setAgentPhase("thinking");
+      // 先等该会话在途的历史加载完成，再追加乐观消息，避免合并出重复首条
+      const pendingLoad = historyLoads.current.get(currentSessionId);
+      if (pendingLoad) await pendingLoad;
       const msgId = genId();
       const userMsg: ChatMessage = { _id: msgId, role: "user", content: message };
       updateRunning((prev) => [...prev, userMsg]);
@@ -488,12 +582,15 @@ export function App() {
         try {
           await activateSession(currentSessionId);
           activatedIdRef.current = currentSessionId;
+          refreshContextUsage();
+          refreshCtxHead();
         } catch {
           /* 忽略：activate 失败时交由 sendChat 的错误处理兜底 */
         }
       }
       try {
         await sendChat(message);
+        return true;
       } catch (err) {
         busyRef.current = false;
         setBusy(false);
@@ -501,9 +598,10 @@ export function App() {
         // 回滚乐观插入的用户消息：后端并未接收该消息
         updateRunning((prev) => prev.filter((m) => !(m.role === "user" && m._id === msgId)));
         showToast(`发送失败：${err}`, "error");
+        return false;
       }
     },
-    [showToast, updateRunning, currentSessionId]
+    [showToast, updateRunning, currentSessionId, refreshContextUsage, refreshCtxHead]
   );
 
   // handleSlashCommand 处理输入框提交上来的斜杠行。
@@ -514,18 +612,18 @@ export function App() {
   //     技能正文不在上下文里，必须由模型主动调工具载入；
   //   · 其余一律提示未知命令，不静默丢弃用户输入。
   const handleSlashCommand = useCallback(
-    async (cmd: string) => {
+    async (cmd: string): Promise<boolean> => {
       const { head, name, rest } = parseSlashInput(cmd);
       // 这些命令在后端要等当前回合结束（REPL 单循环）才执行；运行中提交会造成前后端不一致
       // （例如 /clear 会立即清空本地缓冲，随后本轮剩余事件又写回）。故忙时直接拦下。
       if (busyRef.current && (head === "/clear" || head === "/compact" || head === "/exit")) {
         showToast("当前回合进行中，请稍后再试", "error");
-        return;
+        return false;
       }
       try {
         if (head === "/context") {
           setShowContext(true);
-          return;
+          return true;
         }
         if (head === "/clear") {
           await sendClear();
@@ -536,25 +634,26 @@ export function App() {
           }
           setTodoPlan(null);
           showToast("已清空历史", "ok");
-          return;
+          return true;
         }
         if (head === "/compact") {
           await sendCompact();
-          return;
+          return true;
         }
         if (head === "/exit") {
           await sendExit();
           showToast("会话正在结束…");
-          return;
+          return true;
         }
         const skill = findSkill(skills, name);
         if (skill) {
-          await handleSend(skillPrompt(skill, rest));
-          return;
+          return await handleSend(skillPrompt(skill, rest));
         }
         showToast(`未知命令：${head}`, "error");
+        return false;
       } catch (err) {
         showToast(`命令执行失败：${err}`, "error");
+        return false;
       }
     },
     [showToast, currentSessionId, skills, handleSend]
@@ -595,6 +694,9 @@ export function App() {
   const handleNewSession = useCallback(async () => {
     try {
       const meta = await createSession();
+      // 空会话不落盘、后端列表暂不含：先乐观插入并标记，refreshSessions 据此保留
+      unsavedNewRef.current.add(meta.id);
+      setSessions((prev) => [meta, ...prev]);
       setCurrentSessionId(meta.id);
       setBuffers((prev) => ({ ...prev, [meta.id]: [] }));
       setTurnCounts((prev) => ({ ...prev, [meta.id]: 0 }));
@@ -608,6 +710,19 @@ export function App() {
       showToast(`创建会话失败：${err}`, "error");
     }
   }, [refreshSessions, showToast]);
+
+  // Ctrl/Cmd+N 新建任务（与侧栏快捷键提示一致）。
+  // 浏览器可能保留该组合键，桌面 WebView 内可正常拦截。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        void handleNewSession();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleNewSession]);
 
   // selectSession 串行化地切换会话：无缓存时先只读拉取历史重建缓冲，再请求后端激活；
   // 全程只处理“最新目标”，并发切换时丢弃过期结果，保证“最后请求的最后执行”，
@@ -627,29 +742,36 @@ export function App() {
           if (!target) break;
 
           // 历史未重建过才拉取（GET 只读）。用 historyLoadedRef 判断，避免乐观首条消息阻断加载。
+          // 加载 Promise 登记到 historyLoads：handleSend 会先等它完成再追加乐观消息，
+          // 防止后端已落盘该消息时合并出重复的首条用户气泡。
           if (!historyLoadedRef.current.has(target)) {
-            try {
-              const record = await loadSession(target);
-              // 拉取期间目标可能已变化：仅当仍是最新目标时应用，避免写入过期会话
-              if (selectTarget.current === target) {
-                const rebuilt = reconstructMessages(record.messages, genId);
-                setBuffers((prev) => {
-                  const existing = prev[target];
-                  // 已有乐观/实时消息时置于历史之后，避免丢失首条消息
-                  const merged = existing && existing.length ? [...rebuilt, ...existing] : rebuilt;
-                  return { ...prev, [target]: merged };
-                });
-                setTurnCounts((prev) => ({ ...prev, [target]: record.turn_count || 0 }));
-                historyLoadedRef.current.add(target);
+            const load = (async () => {
+              try {
+                const record = await loadSession(target);
+                // 拉取期间目标可能已变化：仅当仍是最新目标时应用，避免写入过期会话
+                if (selectTarget.current === target) {
+                  const rebuilt = reconstructMessages(record.messages, genId);
+                  setBuffers((prev) => {
+                    const existing = prev[target];
+                    // 已有乐观/实时消息时置于历史之后，避免丢失首条消息
+                    const merged = existing && existing.length ? [...rebuilt, ...existing] : rebuilt;
+                    return { ...prev, [target]: merged };
+                  });
+                  setTurnCounts((prev) => ({ ...prev, [target]: record.turn_count || 0 }));
+                  historyLoadedRef.current.add(target);
+                }
+              } catch (err) {
+                if ((err as { status?: number }).status === 404) {
+                  // 未落盘的空会话：视为已加载（空），稍后 activate 按空会话处理
+                  historyLoadedRef.current.add(target);
+                } else {
+                  showToast(`加载会话失败：${err}`, "error");
+                }
               }
-            } catch (err) {
-              if ((err as { status?: number }).status === 404) {
-                // 未落盘的空会话：视为已加载（空），稍后 activate 按空会话处理
-                historyLoadedRef.current.add(target);
-              } else {
-                showToast(`加载会话失败：${err}`, "error");
-              }
-            }
+            })();
+            historyLoads.current.set(target, load);
+            await load;
+            historyLoads.current.delete(target);
           }
 
           // 仍是最新目标且空闲时，确保后端活跃会话切换为该会话
@@ -657,6 +779,9 @@ export function App() {
             try {
               await activateSession(target);
               activatedIdRef.current = target;
+              // 会话级状态随激活重拉，避免占用仪表/洞察面板残留上一会话数据
+              refreshContextUsage();
+              refreshCtxHead();
             } catch {
               /* 忽略：仅用于同步后端活跃会话 */
             }
@@ -668,7 +793,7 @@ export function App() {
         selecting.current = false;
       }
     })();
-  }, [genId, showToast]);
+  }, [genId, showToast, refreshContextUsage, refreshCtxHead]);
 
   // handleSelectSession 供点击调用：选中当前会话是无操作，其余交给 selectSession。
   const handleSelectSession = useCallback((id: string) => {
@@ -676,8 +801,16 @@ export function App() {
     selectSession(id);
   }, [currentSessionId, selectSession]);
 
-  const handleDeleteSession = useCallback(async (id: string) => {
-    if (!confirm("确定要删除这个会话吗？")) return;
+  // handleDeleteSession 打开应用内确认弹窗（WebView2 下原生 confirm 不稳定）。
+  // 真正删除在 confirmDeleteSession 中执行，保证可取消、可防连点。
+  const handleDeleteSession = useCallback((id: string) => {
+    setDeleteTarget(id);
+  }, []);
+
+  const confirmDeleteSession = useCallback(async () => {
+    const id = deleteTarget;
+    setDeleteTarget(null);
+    if (!id) return;
     try {
       await deleteSession(id);
       // 清除该会话的前端缓存，避免残留
@@ -698,7 +831,7 @@ export function App() {
     } catch (err) {
       showToast(`删除失败：${err}`, "error");
     }
-  }, [currentSessionId, refreshSessions, handleSelectSession, handleNewSession, showToast]);
+  }, [deleteTarget, currentSessionId, refreshSessions, handleSelectSession, handleNewSession, showToast]);
 
   const handleRenameSession = useCallback(async (id: string, title: string) => {
     try {
@@ -711,10 +844,13 @@ export function App() {
     }
   }, [showToast]);
 
-  // 首屏自动选中第一个会话；统一走 selectSession，保证“加载历史 + 激活后端”一致。
+  // 首屏自动选中会话：优先选运行中的会话（重载后能直接看到在途内容），
+  // 否则选第一个；统一走 selectSession，保证“加载历史 + 激活后端”一致。
   useEffect(() => {
     if (!currentSessionId && sessions.length > 0) {
-      selectSession(sessions[0].id);
+      const rid = runningSessionId.current;
+      const target = rid && sessions.some((s) => s.id === rid) ? rid : sessions[0].id;
+      selectSession(target);
     }
   }, [sessions, currentSessionId, selectSession]);
 
@@ -753,10 +889,15 @@ export function App() {
 
   // handleWorkDirSave 提交工作目录切换请求。
   // 后端串行处理，成功/失败通过 SSE 的 workdir_changed / error 事件反馈。
+  // 回合进行中时切换会排在当前回合之后，明确告知用户"回合结束后生效"，避免误以为切换失败。
   const handleWorkDirSave = useCallback(async (path: string) => {
     try {
       await setWorkDir(path);
-      showToast("已提交工作目录切换请求…");
+      if (busyRef.current) {
+        showToast("已提交，当前回合结束后生效…");
+      } else {
+        showToast("已提交工作目录切换请求…");
+      }
     } catch (err) {
       showToast(`切换工作目录失败：${err}`, "error");
     }
@@ -774,6 +915,8 @@ export function App() {
       showToast("权限配置已更新", "ok");
     } catch (err) {
       showToast(`更新权限配置失败：${err}`, "error");
+      // 向上抛出：面板据此保留打开状态与用户的编辑内容，不能假装保存成功
+      throw err;
     }
   }, [showToast]);
 
@@ -781,7 +924,7 @@ export function App() {
   const handleStop = useCallback(async () => {
     try {
       await sendStop();
-      finishTypewriter();
+      flushStreaming();
       busyRef.current = false;
       setBusy(false);
       setAgentPhase("idle");
@@ -790,7 +933,7 @@ export function App() {
     } catch (err) {
       showToast(`停止失败：${err}`, "error");
     }
-  }, [finishTypewriter, showToast]);
+  }, [flushStreaming, showToast]);
 
   // handleCompact 主动触发一次完整上下文压缩；
   // 压缩结果与最新占用快照经 SSE 的 compact / context_usage 事件回推
@@ -801,6 +944,9 @@ export function App() {
       showToast(`压缩失败：${err}`, "error");
     }
   }, [showToast]);
+
+  // 当前会话标题：顶栏与右栏"目标"共用
+  const currentTitle = sessions.find((s) => s.id === currentSessionId)?.title ?? "";
 
   return (
     <div class="app-layout">
@@ -813,17 +959,24 @@ export function App() {
         onNew={handleNewSession}
         onDelete={handleDeleteSession}
         onRename={handleRenameSession}
+        onOpenWorkDir={() => setShowWorkDir(true)}
+        onOpenSkills={() => setShowSkills(true)}
       />
       <div class="app-main">
         <TodoPlanProgress plan={todoPlan} />
         <StatusBar
           status={{ messages, model, connected, busy: viewingRunning && busy, turnCount, pendingPermission: permission }}
           workDir={workDir}
+          title={currentTitle}
+          branch={git?.is_repo ? git.branch : ""}
+          railOpen={railOpen}
+          onToggleRail={toggleRail}
         />
         <MessageList
           messages={messages}
           agentPhase={displayPhase}
           toolName={displayTool}
+          sessionId={currentSessionId}
           onSuggestion={handleSend}
         />
         {currentToast && (
@@ -842,6 +995,16 @@ export function App() {
         {question && (
           <QuestionDialog question={question} onAnswer={handleQuestionAnswer} />
         )}
+        {deleteTarget && (
+          <ConfirmDialog
+            title="删除会话"
+            body="确定要删除这个会话吗？该操作不可撤销，会话历史将被永久移除。"
+            confirmLabel="删除"
+            danger
+            onConfirm={confirmDeleteSession}
+            onCancel={() => setDeleteTarget(null)}
+          />
+        )}
         <Composer
           disabled={busy}
           busy={viewingRunning && busy}
@@ -851,6 +1014,7 @@ export function App() {
           activeModel={activeModel}
           contextUsage={contextUsage}
           skills={skills}
+          prefill={skillsPrefill}
           onSend={handleSend}
           onSlashCommand={handleSlashCommand}
           onStop={handleStop}
@@ -879,7 +1043,25 @@ export function App() {
         {showContext && (
           <ContextPanel head={ctxHead} onClose={() => setShowContext(false)} />
         )}
+        {showSkills && (
+          <SkillsPanel
+            skills={skills}
+            onClose={() => setShowSkills(false)}
+            onUse={(name) => setSkillsPrefill((p) => ({ text: `/${name} `, seq: (p?.seq ?? 0) + 1 }))}
+          />
+        )}
       </div>
+      {railOpen && (
+        <ContextRail
+          git={git}
+          plan={todoPlan}
+          title={currentTitle}
+          turnCount={turnCount}
+          model={model || activeModel}
+          workDir={workDir}
+          onRefreshGit={refreshGit}
+        />
+      )}
     </div>
   );
 }

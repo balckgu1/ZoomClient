@@ -75,10 +75,15 @@ func (t RunBashTool) Parameters() map[string]any {
 // Windows：chcp 65001 将控制台代码页切换为 UTF-8，避免中文 GBK 乱码。
 // Linux/macOS：直接使用 bash -c。
 func resolveShellWithContext(ctx context.Context, command string) *exec.Cmd {
+	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		return exec.CommandContext(ctx, "cmd", "/C", "chcp 65001 >nul 2>&1 && "+command)
+		cmd = exec.CommandContext(ctx, "cmd", "/C", "chcp 65001 >nul 2>&1 && "+command)
+	} else {
+		cmd = exec.CommandContext(ctx, "bash", "-c", command)
 	}
-	return exec.CommandContext(ctx, "bash", "-c", command)
+	// 桌面 GUI 模式下隐藏子进程控制台窗口，避免执行工具时闪 cmd 框
+	HideConsole(cmd)
+	return cmd
 }
 
 func (t RunBashTool) Call(args map[string]any, ToolCtx *ToolContext) ToolResult {

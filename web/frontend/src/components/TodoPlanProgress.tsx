@@ -1,4 +1,4 @@
-import { useRef, useState } from "preact/hooks";
+import { useRef, useState, useEffect } from "preact/hooks";
 import type { PlanItem, TodoPlan } from "../types";
 import { IconCheck, IconLayers } from "../lib/icons";
 
@@ -26,6 +26,11 @@ export function TodoPlanProgress({ plan }: Props) {
   const [open, setOpen] = useState(false);
   // closeTimer 延迟关闭：进入面板时取消，避免指针移到面板内时闪闭
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // 卸载时清理延迟关闭定时器，避免对已卸载组件 setState
+  useEffect(() => () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+  }, []);
 
   if (!plan) return null;
 

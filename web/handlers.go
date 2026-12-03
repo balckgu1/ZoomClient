@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"zoomClient/clients"
 	"zoomClient/model"
 	"zoomClient/permission"
@@ -33,6 +34,11 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	ch := s.session.Subscribe()
 	defer s.session.Unsubscribe(ch)
 
+	// 周期心跳：空闲时也没有事件可推，前端看门狗以"45s 无消息"判定半开连接
+	// （WebView2 休眠恢复后 TCP 可能已死但 onerror 不触发），心跳保证它不误判。
+	ping := time.NewTicker(15 * time.Second)
+	defer ping.Stop()
+
 	for {
 		select {
 		case <-r.Context().Done():
@@ -43,6 +49,9 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			fmt.Fprintf(w, "data: %s\n\n", b)
+			flusher.Flush()
+		case <-ping.C:
+			fmt.Fprint(w, "data: {\"ch\":\"system\",\"data\":{\"event\":\"ping\"}}\n\n")
 			flusher.Flush()
 		}
 	}
@@ -108,13 +117,14 @@ func (s *Server) handleExit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
 }
 
-// handleStop 处理 POST /api/stop —— 中断正在运行的 agentLoop
+// handleStop 处理 POST /api/stop —— 立即中断正在运行的 agentLoop。
+// 直接关闭当前停止通道，不再经 CmdCh 排队：REPL 正阻塞在 agentLoop 里时也能即时生效。
 func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	s.session.CmdCh <- Command{Action: "stop"}
+	s.session.RequestStop()
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
 }
 
@@ -176,19 +186,33 @@ func (s *Server) handleQuestion(w http.ResponseWriter, r *http.Request) {
 
 // ─── 状态查询 ───
 
-// handleStatus 处理 GET /api/status
+// handleStatus 处理 GET /api/status。
+// 除运行态快照外还携带待决授权/提问负载与当前会话记录 ID：
+// 前端在 SSE 重连或页面重载后据此恢复 busy 状态与弹窗，
+// 弥补广播非阻塞丢弃可能造成的一致性缺口。
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	perms, questions := s.session.PendingInteractions()
+	if perms == nil {
+		perms = []map[string]string{}
+	}
+	if questions == nil {
+		questions = []map[string]string{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"model":           s.session.Model,
-		"turn_count":      s.session.State.TurnCount,
-		"busy":            s.session.Busy.Load(),
-		"session_id":      s.session.ID,
-		"workdir":         s.session.WorkDir(),
-		"permission_mode": s.permissionMgr.GetMode(),
+		"model":               s.session.Model,
+		"turn_count":          s.session.State.TurnCount,
+		"busy":                s.session.Busy.Load(),
+		"processing":          s.session.Processing.Load(),
+		"session_id":          s.session.ID,
+		"record_id":           s.session.RecordID,
+		"workdir":             s.session.WorkDir(),
+		"permission_mode":     s.permissionMgr.GetMode(),
+		"pending_permissions": perms,
+		"pending_questions":   questions,
 	})
 }
 
@@ -209,6 +233,12 @@ func (s *Server) handleContextUsage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		// 会话管理器不可用（数据目录不可写）时返回空列表而非 nil 指针崩溃，
+		// 前端表现为"暂无历史会话"，对话功能仍可使用
+		if s.sessionMgr == nil {
+			writeJSON(w, http.StatusOK, []any{})
+			return
+		}
 		metas, err := s.sessionMgr.List()
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})

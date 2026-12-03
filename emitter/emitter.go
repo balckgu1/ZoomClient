@@ -21,7 +21,9 @@ type Emitter interface {
 	// 工具事件
 
 	// EmitToolCall 通知即将调用某个工具。id 为工具调用 ID，供前端精确匹配结果。
-	EmitToolCall(id, name, argsPreview string)
+	// file 为写文件类调用的结构化摘要（其它工具为 nil）：argsPreview 是截断预览，
+	// 前端无法从中解析完整参数，变更汇总必须依赖这里附带的摘要。
+	EmitToolCall(id, name, argsPreview string, file *tools.FileOp)
 	// EmitToolResult 通知工具执行结果。id 与 EmitToolCall 的 id 对应。
 	EmitToolResult(id, name, content string, isError bool)
 	// EmitSubAgent 通知子智能体调用。

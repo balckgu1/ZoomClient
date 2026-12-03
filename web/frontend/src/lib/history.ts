@@ -1,4 +1,5 @@
 import type { ChatMessage, PersistedMessage } from "../types";
+import { extractFileOp } from "./changes";
 
 // 本文件把后端持久化的原始消息（clients.Message[]）无损重建为前端展示用的
 // ChatMessage[]，使"从磁盘重载历史"的视图与"实时 SSE 渲染"的视图保持一致。
@@ -87,6 +88,8 @@ export function reconstructMessages(
           callId: tc.id,
           name: tc.name,
           args: previewArgs(tc.arguments),
+          // args 是截断预览，文件操作摘要须从完整参数提取
+          file: extractFileOp(tc.name, tc.arguments) ?? undefined,
         });
         if (tc.id) idToIndex.set(tc.id, idx);
       }

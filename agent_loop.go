@@ -134,7 +134,7 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 				em.EmitSubAgent(prompt)
 				continue
 			}
-			em.EmitToolCall(tc.ID, tc.Name, formatArgsPreview(tc.Arguments))
+			em.EmitToolCall(tc.ID, tc.Name, formatArgsPreview(tc.Arguments), tools.ExtractFileOp(tc.Name, tc.Arguments))
 		}
 
 		// 检查本轮是否调用了 Todo 工具
@@ -482,7 +482,7 @@ func messageContentToString(content any) string {
 	}
 }
 
-// formatArgsPreview 将工具调用参数压缩为一行预览，用于前端渲染。
+// formatArgsPreview 将工具调用参数压缩为一行预览，用于前端渲染
 func formatArgsPreview(args map[string]interface{}) string {
 	if len(args) == 0 {
 		return ""
@@ -491,10 +491,10 @@ func formatArgsPreview(args map[string]interface{}) string {
 	if err != nil {
 		return fmt.Sprintf("%v", args)
 	}
-	s := string(b)
 	const maxLen = 120
-	if len(s) > maxLen {
-		s = s[:maxLen] + "…"
+	runes := []rune(string(b))
+	if len(runes) > maxLen {
+		return string(runes[:maxLen]) + "…"
 	}
-	return s
+	return string(runes)
 }

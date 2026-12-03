@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
-    "test": "tsc --noEmit"
+    "test": "tsc --noEmit && vitest run"
   },
   "dependencies": {
     "dompurify": "^3.5.0",
@@ -17,7 +17,9 @@
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.9.3",
+    "jsdom": "^31.0.1",
     "typescript": "~5.7.2",
-    "vite": "^6.3.0"
+    "vite": "^6.3.0",
+    "vitest": "^3.2.7"
   }
 }

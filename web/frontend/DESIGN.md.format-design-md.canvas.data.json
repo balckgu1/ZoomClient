@@ -1,0 +1,251 @@
+{
+  "aicoding.formatViewer.designMd": {
+    "schemaVersion": 1,
+    "parserVersion": 5,
+    "sourcePath": "E:\\Project\\ZoomClient\\web\\frontend\\DESIGN.md",
+    "updatedAt": "2026-12-02T08:43:24.427Z",
+    "title": "ZoomClient 设计系统契约（DESIGN.md）",
+    "tokens": [],
+    "sections": [
+      {
+        "level": 2,
+        "title": "产品气质",
+        "rawTitle": "产品气质",
+        "excerpt": "ZoomClient 是开发者智能体工作台（CLI / Web / 桌面三端同 UI）。界面应当\n**安静、致密、可操作**（calm, dense, operational），而非装饰性：\n\n- 为长时间会话、高信息密度、键盘驱动工作流设计\n- 桌面优先，窄屏降级但不丢失核心操作\n- 中文为主文案，布局须容忍翻译后的长度变化\n\n避免：营销式大留白、默认渐变、大面积品牌色铺底、含糊的表面层级。",
+        "wordCount": 29,
+        "completeness": "thin"
+      },
+      {
+        "level": 2,
+        "title": "主题：石墨仪表台（graphite instrument）",
+        "rawTitle": "主题：石墨仪表台（Graphite Instrument）",
+        "excerpt": "底色为 Catppuccin Mocha 压深一档的五级墨层（`--ink-0` … `--ink-4`）。\n**结构性界面一律无彩色**：侧栏、发丝线、chip、按钮只用墨层与四级文本色。\n**彩色只出现在承载信息的地方**——看见颜色就等于这里有状态：\n\n| Token | 语义 |\n|---|---|\n| `--mauve` | 智能体活动、焦点环、进行中计划 |\n| `--blue` | 工具调用、编辑类文件操作 |\n| `--teal` | 技能 |\n| `--sapphire` | 子智能体、重命名 |\n| `--green` | 成功 / 允许 / 新增 / 写入 |\n| `--yellow` | 警告 / 自动放行 / 修改 |\n| `--peach` | 压缩、计划面板 |\n| `--red` | 错误 / 拒绝 / 删除 |\n\n规则：\n- 禁止裸色值（`#fff`、`text-white/60` 之类）进入组件；一律走语义 token。\n- 语义色只用于真实语义状态，不得借来\"让块更响\"。\n- 半透明状态面用 `color-mix(in srgb, <token> N%, transparent)`，N 取 10–14。\n- 文本四级 `--fg-1` … `--fg-4`：正文 / 次级 / 弱提示 / 装饰。字号与颜色层级独立决策。",
+        "wordCount": 80,
+        "completeness": "ready"
+      },
+      {
+        "level": 2,
+        "title": "布局：三栏工作台",
+        "rawTitle": "布局：三栏工作台",
+        "excerpt": "```\n┌──────────┬────────────────────────────┬───────────┐\n│ Sidebar  │ TopBar                     │ ContextRail│\n│ 256px    ├────────────────────────────┤ 300px      │\n│ 导航+任务 │ Thread（--measure 768px）   │ Git/目标/  │\n│          ├────────────────────────────┤ 进度       │\n│          │ Composer                   │           │\n└──────────┴────────────────────────────┴───────────┘\n```\n\n- 左栏：品牌区 → 主操作导航（新任务/打开工作区/技能）→ 按工作区分组的任务列表 → 底部状态。\n- 顶栏：会话标题（主）+ 工作区/分支 chip（次级 mono）+ 轮次/连接态 + 右栏开关。\n- 右栏：只读上下文（Git 工具 / 目标 / 进度），唯一交互是刷新与顶栏开关。\n- 对话流中的回合文件变更汇总卡插在对应回合最后一条消息之后。\n- ≤1180px 隐藏右栏；≤900px 左栏转抽屉；对话流阅读宽度优先保留。",
+        "wordCount": 51,
+        "completeness": "ready"
+      },
+      {
+        "level": 2,
+        "title": "排版",
+        "rawTitle": "排版",
+        "excerpt": "- 正文 13px / 行高 1.55，UI 字体 `--font-ui`。\n- **机器声音**：工具名、路径、分支、chip、分组标签、轮次、字节数一律\n  `--font-mono` + 小号；结构性小标签用 `.eyebrow`（10px、0.13em 字距、大写）。\n- 标题层级靠字重（600/500/400）而非放大字号；顶栏标题 13px/600 封顶。\n- 等宽数字场景（计数、行数）加 `font-variant-numeric: tabular-nums`。",
+        "wordCount": 44,
+        "completeness": "ready"
+      },
+      {
+        "level": 2,
+        "title": "形状与间距",
+        "rawTitle": "形状与间距",
+        "excerpt": "- 圆角四级：`--radius-lg 14` / `md 10` / `sm 7` / `xs 5`。\n  容器从 md 起，嵌套控件逐级递减；胶囊（999px）只用于 chip/徽章。\n- 间距基准 4px：图标-文字 8、列表行 7–8 垂直内边距、分区 14–16。\n- 分隔一律 1px 发丝线（`--line-1/2/3`），不用阴影分层；浮层才允许阴影。\n- flex 文本容器必须 `min-width: 0` + 省略号；嵌套滚动区 `min-height: 0`。",
+        "wordCount": 49,
+        "completeness": "ready"
+      },
+      {
+        "level": 2,
+        "title": "组件约定",
+        "rawTitle": "组件约定",
+        "excerpt": "- 按钮：幽灵行为默认；主操作抬升面（`--ink-2` + `--line-2`）；危险操作红色语义。\n- 列表当前项：左侧 2px mauve 短竖线 + 抬升底，不用整行强填充。\n- 状态点：6–7px 圆角方块，色随语义（见 git/文件变更映射）。\n- 模态：`modal-overlay` + `panel-dialog` 体系，Esc 关闭、点击遮罩关闭。\n- 图标：[src/lib/icons.tsx](src/lib/icons.tsx) 自建线性集，24 视图框、1.6 描边、\n  `currentColor`；禁止 emoji 与外部图标库混入。\n- 焦点：仅键盘导航时显示 2px mauve 焦点环（`:focus-visible`）。",
+        "wordCount": 59,
+        "completeness": "ready"
+      },
+      {
+        "level": 2,
+        "title": "动效",
+        "rawTitle": "动效",
+        "excerpt": "- 过渡 0.12–0.22s，缓动 `--ease`；只表达状态变化，不做装饰动画。\n- 签名元素：顶栏灯丝（filament）——智能体运行时 mauve 光带扫过 1px 下沿线。\n- 打字机流式渲染按 ~16ms 批处理，禁止逐字符 setState。",
+        "wordCount": 25,
+        "completeness": "thin"
+      },
+      {
+        "level": 2,
+        "title": "滚动条",
+        "rawTitle": "滚动条",
+        "excerpt": "滚动区域沿用全局细滚动条样式（墨层轨道 + `--line-3` 拇指，悬停提亮），\n不允许浏览器默认滚动条出现在主界面。",
+        "wordCount": 6,
+        "completeness": "thin"
+      },
+      {
+        "level": 2,
+        "title": "do / dont",
+        "rawTitle": "Do / Don't",
+        "excerpt": "Do：语义 token、发丝线分层、mono 机器声、致密行高、三端同一套组件。\nDon't：裸色值、任意圆角/字号、营销卡片风、为装饰借用语义色、单主题下才成立的组件。",
+        "wordCount": 16,
+        "completeness": "thin"
+      }
+    ],
+    "components": [],
+    "states": [],
+    "rules": [],
+    "openDecisions": [],
+    "designSystem": {
+      "schemaVersion": 1,
+      "schemaKeys": [
+        "version",
+        "name",
+        "description",
+        "colors",
+        "typography",
+        "rounded",
+        "spacing",
+        "components"
+      ],
+      "presentSchemaKeys": [],
+      "extensionKeys": [],
+      "unknownKeys": [],
+      "name": "",
+      "description": "ZoomClient 是开发者智能体工作台（CLI / Web / 桌面三端同 UI）。界面应当",
+      "version": "",
+      "colors": [],
+      "typography": [],
+      "rounded": [],
+      "spacing": [],
+      "layout": [],
+      "options": [],
+      "components": [],
+      "references": [
+        {
+          "path": "tokens.blue",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.ease",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.fg-1",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.fg-4",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.font-mono",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.font-ui",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.green",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.ink-0",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.ink-2",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.ink-4",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.line-2",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.line-3",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.mauve",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.peach",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.red",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.sapphire",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.teal",
+          "group": "tokens",
+          "count": 1
+        },
+        {
+          "path": "tokens.yellow",
+          "group": "tokens",
+          "count": 1
+        }
+      ],
+      "contrastPairs": [],
+      "componentPropertyCounts": []
+    },
+    "warnings": [
+      {
+        "severity": "warning",
+        "message": "No YAML frontmatter found. Markdown sections will be used as the only source."
+      },
+      {
+        "severity": "warning",
+        "message": "No token groups were detected in frontmatter or token sections."
+      },
+      {
+        "severity": "warning",
+        "message": "Missing ## Overview section."
+      },
+      {
+        "severity": "danger",
+        "message": "Missing ## Colors section."
+      },
+      {
+        "severity": "danger",
+        "message": "Missing ## Typography section."
+      },
+      {
+        "severity": "warning",
+        "message": "Missing ## Layout section."
+      },
+      {
+        "severity": "warning",
+        "message": "Missing ## Components section."
+      },
+      {
+        "severity": "warning",
+        "message": "No component rules were detected."
+      },
+      {
+        "severity": "warning",
+        "message": "No component or interaction states were detected."
+      },
+      {
+        "severity": "warning",
+        "message": "No Do/Don't or implementation rules were detected."
+      }
+    ],
+    "error": null
+  }
+}

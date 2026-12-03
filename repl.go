@@ -17,6 +17,7 @@ import (
 	"zoomClient/clients"
 	"zoomClient/logger"
 	"zoomClient/session"
+	"zoomClient/tools"
 	"zoomClient/ui"
 	"zoomClient/web"
 
@@ -73,6 +74,10 @@ func activateWebSession(s *AgentSession, ws *web.Session, mgr *session.Manager, 
 		restoreCtxTimeline(s, mgr, id, s.Cfg.Compact.ContextLimit)
 		s.Em.EmitInfo("已切换到新会话")
 	}
+	// 消息序列已整体替换：把记忆游标对齐到新序列末尾，避免把落盘历史当增量重抽
+	if s.MemoryExtractor != nil {
+		s.MemoryExtractor.PrimeCursor(s.State.Messages)
+	}
 	srv.PushTimelineHead()
 }
 
@@ -95,12 +100,16 @@ func newWebSession(s *AgentSession, ws *web.Session, srv *web.Server, id string)
 	if s.CtxRecorder != nil {
 		s.CtxRecorder.Reset()
 	}
+	// 空会话序列重置：同步对齐记忆游标，避免残留游标指向旧序列造成误抽
+	if s.MemoryExtractor != nil {
+		s.MemoryExtractor.PrimeCursor(s.State.Messages)
+	}
 	srv.PushTimelineHead()
 	s.Em.EmitInfo("已新建会话")
 }
 
-// runWebREPL 启动 web 服务器并运行 web 模式的 REPL 循环。
-func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webPort int, sessMgr *session.Manager) {
+// runWebREPL 启动 web 服务器并运行 web 模式的 REPL 循环。noBrowser 为 true 时跳过自动打开浏览器（桌面壳自带窗口）。
+func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webPort int, sessMgr *session.Manager, noBrowser bool) {
 	log := logger.Log
 	// 让 Web 会话与 agent 循环共享同一个 State 指针：二者原本是不同对象，
 	// 导致 /api/status 读取与实际 agent 状态脱节。共享后所有会话状态读写落在同一处。
@@ -130,23 +139,26 @@ func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webP
 	go webSess.RunEventHub(ctx)
 	// 启动时推送一次上下文占用快照：前端首屏指示器与 GET /api/context-usage 缓存立即可用
 	emitContextUsageWeb(s, s.Pipeline.BuildSystemPrompt(), s.Registry.GetAll())
-	// 短暂延迟后打开浏览器
-	go func() {
-		time.Sleep(500 * time.Millisecond)
-		url := webServer.Addr()
-		var cmd *exec.Cmd
-		switch runtime.GOOS {
-		case "windows":
-			cmd = exec.Command("cmd", "/c", "start", url)
-		case "darwin":
-			cmd = exec.Command("open", url)
-		default:
-			cmd = exec.Command("xdg-open", url)
-		}
-		if err := cmd.Start(); err != nil {
-			logger.Log.Warn("Failed to open browser", zap.String("url", url), zap.Error(err))
-		}
-	}()
+	// 短暂延迟后打开浏览器（桌面壳模式跳过）
+	if !noBrowser {
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			url := webServer.Addr()
+			var cmd *exec.Cmd
+			switch runtime.GOOS {
+			case "windows":
+				cmd = exec.Command("cmd", "/c", "start", url)
+			case "darwin":
+				cmd = exec.Command("open", url)
+			default:
+				cmd = exec.Command("xdg-open", url)
+			}
+			tools.HideConsole(cmd)
+			if err := cmd.Start(); err != nil {
+				logger.Log.Warn("Failed to open browser", zap.String("url", url), zap.Error(err))
+			}
+		}()
+	}
 	log.Info("Web UI available at", zap.String("url", webServer.Addr()))
 
 	// Web REPL 循环：从 CmdCh 读取命令，并支持 ctx 取消
@@ -166,6 +178,8 @@ func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webP
 				log.Info("Web session CmdCh closed")
 				return
 			}
+			// 标记命令处理开始：覆盖 activate/new/clear/compact 的阻塞记忆抽取
+			webSess.Processing.Store(true)
 			switch cmd.Action {
 			case "chat":
 				// 将agent状态设置为忙碌
@@ -177,11 +191,11 @@ func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webP
 				// 追加用户消息到会话消息中
 				s.CtxRecorder.RecordUserMessage(cmd.Message)
 				s.State.Messages = append(s.State.Messages, clients.Message{Role: "user", Content: cmd.Message})
-				// 为本轮生成创建一个新的 stop 通道
-				webSess.StopCh = make(chan struct{})
-				agentLoop(s, webSess.StopCh)
+				// 为本轮生成创建一个新的停止通道（随每轮重建，避免残留关闭状态误伤新回合）
+				stopCh := webSess.NewStopCh()
+				agentLoop(s, stopCh)
 				// 每轮结束后同步执行记忆抽取，跑完才结束该轮。用户主动中断时跳过抽取
-				if !isStopChClosed(webSess.StopCh) {
+				if !isStopChClosed(stopCh) {
 					s.runMemoryExtraction(true)
 				}
 				webSess.Busy.Store(false)
@@ -206,14 +220,17 @@ func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webP
 					TurnCount: s.State.TurnCount,
 					Messages:  s.State.Messages,
 				}
-				if err := sessMgr.Save(record); err != nil {
-					log.Warn("save session failed", zap.Error(err))
+				// 会话管理器不可用（数据目录不可写等）时跳过持久化，避免 nil 指针崩溃
+				if sessMgr != nil {
+					if err := sessMgr.Save(record); err != nil {
+						log.Warn("save session failed", zap.Error(err))
+					}
 				}
 				// 上下文洞察快照随会话一并落盘
 				saveCtxTimeline(s, sessMgr, webSess.RecordID)
 
 				// 仅为新会话（非从磁盘加载的）生成标题
-				if webSess.IsNew {
+				if webSess.IsNew && sessMgr != nil {
 					webSess.IsNew = false
 					go func() {
 						generatedTitle, err := sessMgr.GenerateTitle(record)
@@ -244,17 +261,6 @@ func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webP
 					s.Em.EmitInfo(fmt.Sprintf("Switched to model %q (%s)", cmd.ModelName, s.ModelName))
 					if webSess != nil {
 						webSess.Model = s.ModelName
-					}
-				}
-
-			case "stop":
-				// 关闭 stop 通道以中断正在运行的 agentLoop
-				if webSess.StopCh != nil {
-					select {
-					case <-webSess.StopCh:
-						// 已关闭
-					default:
-						close(webSess.StopCh)
 					}
 				}
 
@@ -293,6 +299,8 @@ func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webP
 				newWebSession(s, webSess, webServer, cmd.SessionID)
 
 			default:
+				// 先复位 Processing，避免 exit 路径提前 return 时残留处理中状态
+				webSess.Processing.Store(false)
 				if handleSessionCommand(cmd.Action, s) {
 					shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 					if err := webServer.Shutdown(shutdownCtx); err != nil {
@@ -302,6 +310,7 @@ func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webP
 					return
 				}
 			}
+			webSess.Processing.Store(false)
 		}
 	}
 }

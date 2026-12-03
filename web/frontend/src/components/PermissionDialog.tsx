@@ -4,7 +4,7 @@ import { IconShield, IconCheck, IconClose } from "../lib/icons";
 
 interface Props {
   permission: PermissionAsk;
-  onResolve: (allow: boolean, reason: string) => void;
+  onResolve: (allow: boolean, reason: string) => void | Promise<void>;
 }
 
 // PermissionDialog —— 需要用户授权的模态。
@@ -12,9 +12,21 @@ interface Props {
 // 黄色盾形标记 + 允许=绿 / 拒绝=红的双按钮，与权限模式的色彩语义一致。
 export function PermissionDialog({ permission, onResolve }: Props) {
   const [reason, setReason] = useState("");
+  // submitting 在途锁：响应提交期间禁用双按钮，防止连点重复提交
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleAllow = () => onResolve(true, "");
-  const handleDeny = () => onResolve(false, reason || "用户拒绝");
+  const resolve = async (allow: boolean, denyReason: string) => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await onResolve(allow, denyReason);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAllow = () => void resolve(true, "");
+  const handleDeny = () => void resolve(false, reason || "用户拒绝");
 
   return (
     <div class="modal-overlay">
@@ -51,10 +63,10 @@ export function PermissionDialog({ permission, onResolve }: Props) {
         </div>
 
         <div class="perm-actions">
-          <button class="btn btn--ghost" onClick={handleDeny}>
+          <button class="btn btn--ghost" onClick={handleDeny} disabled={submitting}>
             <IconClose size={14} /> 拒绝
           </button>
-          <button class="btn btn-allow" onClick={handleAllow}>
+          <button class="btn btn-allow" onClick={handleAllow} disabled={submitting}>
             <IconCheck size={14} /> 允许
           </button>
         </div>

@@ -1,26 +1,39 @@
+// src/components/StatusBar.tsx
+//
+// 主区域顶栏：会话标题 + 工作区/分支面包屑 + 运行态指示 + 右栏开关。
+// 对照 ZCode 桌面顶栏的信息密度：标题为主，路径与分支为次级 mono 信息。
 import type { AppState } from "../types";
 import { workDirBaseName } from "../lib/labels";
-import { IconFolder } from "../lib/icons";
+import { IconFolder, IconGitBranch, IconPanelRight } from "../lib/icons";
 
 interface Props {
   status: AppState;
   // workDir 为当前工作目录绝对路径，用于顶部面包屑展示
   workDir: string;
+  // title 当前会话标题
+  title: string;
+  // branch 当前 git 分支（非仓库时为空）
+  branch: string;
+  // railOpen 右侧上下文栏是否展开
+  railOpen: boolean;
+  onToggleRail: () => void;
 }
 
-// StatusBar —— 主区域顶部的状态条。
-// 左侧是当前工作目录面包屑（带一盏"灯丝"指示智能体是否在运行），
-// 右侧展示连接状态与对话轮次。
-export function StatusBar({ status, workDir }: Props) {
+export function StatusBar({ status, workDir, title, branch, railOpen, onToggleRail }: Props) {
   return (
     <header class={`topbar ${status.busy ? "is-live" : ""}`}>
       <div class="topbar__left">
-        <span class="eyebrow">workspace</span>
+        <span class="topbar__title" title={title}>{title || "新会话"}</span>
         <span class="topbar__crumb" title={workDir || "未设置工作目录"}>
-          <IconFolder size={13} />
+          <IconFolder size={12} />
           <span class="topbar__crumb-name">{workDirBaseName(workDir)}</span>
         </span>
-        <span class="topbar__crumb-path" title={workDir}>{workDir || "未设置"}</span>
+        {branch && (
+          <span class="topbar__branch" title={`分支 ${branch}`}>
+            <IconGitBranch size={12} />
+            <span>{branch}</span>
+          </span>
+        )}
       </div>
       <div class="topbar__right">
         <span class="filament" aria-hidden="true" />
@@ -32,6 +45,14 @@ export function StatusBar({ status, workDir }: Props) {
           <span class={`led ${status.connected ? "led--on" : "led--off"}`} aria-hidden="true" />
           {status.connected ? "已连接" : "未连接"}
         </span>
+        <button
+          class={`topbar__rail-toggle ${railOpen ? "is-on" : ""}`}
+          onClick={onToggleRail}
+          title={railOpen ? "收起上下文栏" : "展开上下文栏"}
+          aria-pressed={railOpen}
+        >
+          <IconPanelRight size={14} />
+        </button>
       </div>
     </header>
   );

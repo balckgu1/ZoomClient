@@ -1,4 +1,4 @@
-import { useState, useEffect } from "preact/hooks";
+import { useState, useEffect, useRef } from "preact/hooks";
 import type { PermissionConfig, PermissionMode, PermissionRule } from "../types";
 import { PERMISSION_MODES, permissionModeMeta } from "../lib/labels";
 
@@ -29,12 +29,18 @@ export function PermissionPanel({ config, onSave, onClose }: Props) {
   const [draft, setDraft] = useState<PermissionRule>(EMPTY_RULE);
   const [saving, setSaving] = useState(false);
 
-  // 外部 config 变化时重置本地编辑状态，避免展示陈旧数据
+  // 外部 config 内容真正变化时才重置本地编辑状态。
+  // 用序列化比较而非对象身份：SSE 重连触发的 refreshPermission 会返回
+  // 内容相同的新对象，按身份重置会静默丢掉用户未保存的规则编辑。
+  const configRef = useRef(config);
+  configRef.current = config;
+  const configKey = JSON.stringify(config);
   useEffect(() => {
-    setMode(config.mode);
-    setDenyRules(config.deny_rules || []);
-    setAllowRules(config.allow_rules || []);
-  }, [config]);
+    const c = configRef.current;
+    setMode(c.mode);
+    setDenyRules(c.deny_rules || []);
+    setAllowRules(c.allow_rules || []);
+  }, [configKey]);
 
   // beginAdd 打开指定分区的新增表单
   const beginAdd = (section: "deny" | "allow") => {
@@ -63,12 +69,14 @@ export function PermissionPanel({ config, onSave, onClose }: Props) {
     else setAllowRules((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // handleSave 提交完整配置，成功后关闭面板
+  // handleSave 提交完整配置，仅成功后关闭面板；失败保留编辑内容供重试
   const handleSave = async () => {
     setSaving(true);
     try {
       await onSave({ mode, deny_rules: denyRules, allow_rules: allowRules });
       onClose();
+    } catch {
+      // 错误提示由上层 toast 给出，这里只需保证面板不关闭
     } finally {
       setSaving(false);
     }

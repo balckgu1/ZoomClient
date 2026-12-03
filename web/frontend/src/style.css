@@ -96,6 +96,14 @@ button, input, textarea, select { font: inherit; color: inherit; }
 /* 图标一律 currentColor 取色，因此不需要单独的配色规则 */
 .icon { flex: none; display: block; }
 
+/* 全局滚动条：墨层轨道 + 发丝线拇指，悬停提亮。
+   主界面任何滚动区域都不允许出现浏览器默认滚动条。 */
+* { scrollbar-width: thin; scrollbar-color: var(--line-3) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
+*::-webkit-scrollbar-thumb:hover { background: var(--line-3); }
+
 /* ─── 排版工具类 ─── */
 
 /* eyebrow：结构性小标签的唯一形态——等宽、加宽字距、小号大写。
@@ -183,24 +191,42 @@ button, input, textarea, select { font: inherit; color: inherit; }
   color: var(--fg-4);
 }
 
-.sidebar__new {
+/* 主操作导航：新任务 / 打开工作区 / 技能。
+   首项（新任务）用抬升面强调，其余为幽灵行，与 ZCode 左栏入口一致。 */
+.sidebar__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 12px 6px;
+}
+.sidebar__nav-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 12px 12px 6px;
-  padding: 8px 11px;
+  gap: 9px;
+  padding: 7px 10px;
   font-size: 13px;
   font-weight: 500;
-  background: var(--ink-2);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-md);
+  color: var(--fg-2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background 0.16s var(--ease), border-color 0.16s var(--ease);
+  text-align: left;
+  transition: background 0.14s var(--ease), color 0.14s var(--ease);
 }
-.sidebar__new:hover { background: var(--ink-3); border-color: var(--line-3); }
-.sidebar__new .icon { color: var(--fg-3); transition: color 0.16s; }
-.sidebar__new:hover .icon { color: var(--mauve); }
-.sidebar__new .kbd { margin-left: auto; }
+.sidebar__nav-item:hover { background: var(--ink-2); color: var(--fg-1); }
+.sidebar__nav-item .icon { color: var(--fg-3); transition: color 0.14s; }
+.sidebar__nav-item:hover .icon { color: var(--mauve); }
+.sidebar__nav-item--primary {
+  background: var(--ink-2);
+  border-color: var(--line-2);
+  color: var(--fg-1);
+}
+.sidebar__nav-item--primary:hover { background: var(--ink-3); border-color: var(--line-3); }
+.sidebar__nav-item .kbd { margin-left: auto; }
+
+/* 任务分区标签 */
+.sidebar__section-label { padding: 8px 8px 2px; }
 
 .sidebar__scroll { flex: 1; overflow-y: auto; padding: 6px 8px 12px; }
 
@@ -347,17 +373,58 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .topbar__left, .topbar__right { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .topbar__right { margin-left: auto; }
 
-.topbar__crumb { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.topbar__crumb { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .topbar__crumb > .icon { color: var(--fg-4); }
-.topbar__crumb-name {
+/* 会话标题是顶栏主信息；工作区与分支退为次级 mono chip */
+.topbar__title {
   font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.01em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 40vw;
+  max-width: 34vw;
 }
+.topbar__crumb-name {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 18vw;
+}
+.topbar__branch {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--fg-3);
+  background: var(--ink-2);
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  white-space: nowrap;
+  max-width: 16vw;
+  overflow: hidden;
+}
+.topbar__branch > span { overflow: hidden; text-overflow: ellipsis; }
+.topbar__branch > .icon { color: var(--fg-4); flex: none; }
+.topbar__rail-toggle {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: var(--fg-3);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: background 0.14s var(--ease), color 0.14s var(--ease);
+}
+.topbar__rail-toggle:hover { background: var(--ink-2); color: var(--fg-1); }
+.topbar__rail-toggle.is-on { color: var(--mauve); background: color-mix(in srgb, var(--mauve) 10%, transparent); }
 .topbar__crumb-path {
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -1523,6 +1590,11 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .field__hint { font-size: 11.5px; line-height: 1.65; color: var(--fg-4); }
 .field__error { font-size: 11.5px; color: var(--red); }
 
+/* 输入框与「选择文件夹」按钮同行：输入框占满剩余宽度，按钮不压缩 */
+.field__row { display: flex; gap: 8px; align-items: center; }
+.field__row .field__input { flex: 1; width: auto; min-width: 0; }
+.field__row .btn { flex-shrink: 0; white-space: nowrap; }
+
 /* 权限模式分段控件：三选一时用一整块底座，选中项抬升为实心片 */
 .mode-segmented {
   display: flex;
@@ -2461,5 +2533,289 @@ button, input, textarea, select { font: inherit; color: inherit; }
   font-size: 11.5px;
   cursor: pointer;
   transition: background 0.12s var(--ease), color 0.12s var(--ease);
+}
+
+/* ============================================================
+   三栏工作台：右侧上下文栏 / 回合文件变更卡 / 技能目录面板
+   ------------------------------------------------------------
+   对照 ZCode 桌面工作台的信息布局，沿用石墨仪表台约定：
+   结构无彩色，彩色只承载状态（git 增删、计划进度、文件操作类型）。
+   ============================================================ */
+
+/* ─── 右侧上下文栏 ─── */
+
+.crail {
+  width: 300px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--ink-1);
+  border-left: 1px solid var(--line-1);
+}
+
+.crail__section {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line-1);
+}
+.crail__section--grow { flex: 1; border-bottom: none; }
+
+.crail__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.crail__icon-btn {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: var(--fg-3);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: background 0.14s var(--ease), color 0.14s var(--ease);
+}
+.crail__icon-btn:hover { background: var(--ink-3); color: var(--fg-1); }
+.crail__done {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--green);
+}
+.crail__count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.crail__empty {
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--fg-3);
+}
+
+.crail__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.crail__row > .icon { color: var(--fg-4); }
+.crail__branch {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--fg-1);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.crail__label { color: var(--fg-3); }
+.crail__nums { margin-left: auto; display: flex; gap: 8px; font-family: var(--font-mono); font-size: 11px; }
+.crail__add { color: var(--green); font-weight: 600; font-style: normal; }
+.crail__del { color: var(--red); font-weight: 600; font-style: normal; }
+
+.crail__files { margin-top: 6px; display: flex; flex-direction: column; gap: 1px; }
+.crail__file {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 4px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--fg-2);
+  min-width: 0;
+}
+.crail__file:hover { background: var(--ink-2); }
+.crail__dot { width: 6px; height: 6px; border-radius: 2px; flex: none; }
+.crail__dot--mod { background: var(--yellow); }
+.crail__dot--add { background: var(--green); }
+.crail__dot--del { background: var(--red); }
+.crail__dot--new { background: var(--fg-4); }
+.crail__dot--mov { background: var(--sapphire); }
+.crail__file-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;              /* 长路径优先保留文件名尾部 */
+  text-align: left;
+}
+.crail__file-nums { margin-left: auto; display: flex; gap: 6px; flex: none; }
+.crail__file-nums i { font-style: normal; font-size: 10px; }
+.crail__more { padding: 4px; font-size: 10.5px; color: var(--fg-4); }
+
+.crail__goal { display: flex; gap: 8px; align-items: flex-start; }
+.crail__goal > .icon { color: var(--mauve); margin-top: 2px; flex: none; }
+.crail__goal-text {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--fg-1);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.crail__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-3);
+}
+.crail__model {
+  max-width: 140px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg-4);
+}
+
+.crail__plan { display: flex; flex-direction: column; gap: 8px; }
+.crail__plan-item { display: flex; gap: 8px; align-items: flex-start; }
+.crail__plan-icon { margin-top: 1px; flex: none; }
+.crail__plan-item.is-completed .crail__plan-icon { color: var(--green); }
+.crail__plan-item.is-in_progress .crail__plan-icon { color: var(--mauve); }
+.crail__plan-item.is-pending .crail__plan-icon { color: var(--fg-4); }
+.crail__plan-text { font-size: 12px; line-height: 1.55; color: var(--fg-2); }
+.crail__plan-item.is-completed .crail__plan-text {
+  color: var(--fg-4);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-3);
+}
+.crail__plan-item.is-in_progress .crail__plan-text { color: var(--fg-1); }
+.crail__plan-label {
+  display: block;
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--fg-3);
+}
+
+/* ─── 回合文件变更汇总卡 ─── */
+
+.fcard {
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--ink-1);
+  overflow: hidden;
+}
+.fcard__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line-1);
+  color: var(--fg-2);
+}
+.fcard__head > .icon { color: var(--fg-4); }
+.fcard__title { font-size: 12px; font-weight: 600; color: var(--fg-1); }
+.fcard__sub {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-4);
+}
+.fcard__list { padding: 6px 8px; display: flex; flex-direction: column; gap: 1px; }
+.fcard__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.fcard__row:hover { background: var(--ink-2); }
+.fcard__dot { width: 7px; height: 7px; border-radius: 2px; flex: none; }
+.fcard__dot--write { background: var(--green); }
+.fcard__dot--edit { background: var(--blue); }
+.fcard__name {
+  color: var(--fg-1);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fcard__ops { color: var(--fg-4); font-size: 10px; flex: none; }
+.fcard__badge {
+  margin-left: auto;
+  flex: none;
+  padding: 1px 7px;
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  border-radius: 999px;
+}
+.fcard__badge--write { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
+.fcard__badge--edit { color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); }
+.fcard__lines { flex: none; color: var(--green); font-size: 10.5px; min-width: 34px; text-align: right; }
+
+/* ─── 技能目录面板 ─── */
+
+.skills { display: flex; flex-direction: column; gap: 4px; max-height: 52vh; overflow-y: auto; }
+.skills__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--ink-1);
+}
+.skills__item:hover { border-color: var(--line-2); background: var(--ink-2); }
+.skills__icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  color: var(--teal);
+  background: color-mix(in srgb, var(--teal) 10%, transparent);
+  border-radius: var(--radius-xs);
+}
+.skills__body { min-width: 0; flex: 1; }
+.skills__name {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-1);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.skills__ver { font-size: 9.5px; font-weight: 400; color: var(--fg-4); }
+.skills__desc {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--fg-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.skills__use { flex: none; align-self: center; }
+
+/* ─── 工作台响应式 ─── */
+
+/* 窄屏收起右栏：对话流优先保留阅读宽度 */
+@media (max-width: 1180px) {
+  .crail { display: none; }
+  .topbar__rail-toggle { display: none; }
+}
+@media (max-width: 680px) {
+  .topbar__branch { display: none; }
+  .topbar__title { max-width: 46vw; }
 }
 .ctx-meter__detail:hover { background: var(--ink-3); color: var(--fg-1); }

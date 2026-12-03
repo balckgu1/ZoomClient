@@ -56,7 +56,12 @@ export function ContextBrowser({ detail, selectedSeq, onSelect }: Props) {
   const header = isLive
     ? detail.headers[detail.headers.length - 1]
     : headerForStep(detail.headers, selectedSeq);
-  const nodes = isLive ? detail.nodes : aliveNodesAt(detail, selectedSeq);
+  // nodes 必须 memo：历史模式下 aliveNodesAt 每次调用都新建数组，
+  // 不 memo 会让下游 sections 的 useMemo 因引用变化而每渲染恒重算
+  const nodes = useMemo(
+    () => (isLive ? detail.nodes : aliveNodesAt(detail, selectedSeq)),
+    [detail, isLive, selectedSeq]
+  );
 
   // sections 组装七个分类分区：头部三类来自纪元快照，消息四类来自表面节点
   const sections = useMemo<Section[]>(() => {

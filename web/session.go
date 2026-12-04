@@ -43,14 +43,26 @@ type Session struct {
 	subs    map[chan Event]struct{}
 	pending []Event
 	Busy    atomic.Bool   // 标记 agentLoop 是否正在运行（供 /api/status 查询）
-	StopCh  chan struct{} // 在收到 stop 命令时关闭，用于中断正在运行的 agentLoop
+	// Processing 标记 REPL 是否正在处理任意命令（含 activate/new/clear/compact
+	// 的阻塞记忆抽取）。Busy 只覆盖回合运行期， Processing 覆盖整个命令处理期，
+	// 供 /api/status 让前端区分"真空闲"与"卡在命令里"，避免误判任务结束。
+	Processing atomic.Bool
+	stopMu sync.Mutex      // 保护 StopCh 的并发读写（REPL 重建 / HTTP handler 关闭）
+	// StopCh 在每轮 chat 开始时重建，HTTP handler 收到 stop 时直接关闭以中断运行中的 agentLoop
+	StopCh chan struct{}
 	// 权限交互（模仿 ApiAsker 的 pending map 模式）
 	permPending sync.Map // id -> chan permResponse
 	permIDSeq   atomic.Int64
+	// permAsks 保存待决授权的事件负载（id -> map[string]string），
+	// 供 GET /api/status 回放：SSE 断线可能丢掉 permission_ask 事件，
+	// 前端重连后据此恢复弹窗，否则后端会永久等待授权。
+	permAsks sync.Map
 	// 结构化提问（ask_user_question）交互：与权限交互同构，
 	// 事件推送到前端弹窗，HTTP 回复写入对应通道
 	questionPending sync.Map // id -> chan questionResponse
 	questionIDSeq   atomic.Int64
+	// questionAsks 保存待决提问的事件负载，用途与 permAsks 相同
+	questionAsks sync.Map
 	TurnCount       int          // 运行轮次
 	workDirMu       sync.RWMutex // 保护 workDir 镜像的并发读写
 	// workDir 当前工作目录镜像，供 GET /api/workdir 读取；
@@ -60,6 +72,31 @@ type Session struct {
 	// usage 最近一次上下文占用快照缓存：由 SseEmitter 推送事件时同步写入，
 	// GET /api/context-usage 只读缓存，避免 HTTP goroutine 直接读 agent 消息历史产生数据竞争
 	usage compact.UsageSnapshot
+}
+
+// NewStopCh 创建本轮的新停止通道（REPL 每轮 chat 调用）。
+// 返回的通道即本轮的中断信号，随每次 chat 重建，避免上一轮残留的关闭状态误伤新回合。
+func (s *Session) NewStopCh() chan struct{} {
+	s.stopMu.Lock()
+	defer s.stopMu.Unlock()
+	s.StopCh = make(chan struct{})
+	return s.StopCh
+}
+
+// RequestStop 立即关闭当前停止通道（HTTP handler 直接调用，不再经 CmdCh 排队）。
+// 关闭后 agentLoop 在下一个安全点返回，实现"停止按钮"即时生效。
+func (s *Session) RequestStop() {
+	s.stopMu.Lock()
+	defer s.stopMu.Unlock()
+	if s.StopCh == nil {
+		return
+	}
+	select {
+	case <-s.StopCh:
+		// 已关闭，幂等
+	default:
+		close(s.StopCh)
+	}
 }
 
 type permResponse struct {
@@ -146,16 +183,15 @@ func (s *Session) RequestPermission(toolName string, argsJSON string, reason str
 	ch := make(chan permResponse, 1)
 	s.permPending.Store(reqID, ch)
 
-	s.EventCh <- Event{
-		CH: "system",
-		Data: map[string]string{
-			"event":  "permission_ask",
-			"id":     reqID,
-			"tool":   toolName,
-			"args":   argsJSON,
-			"reason": reason,
-		},
+	payload := map[string]string{
+		"event":  "permission_ask",
+		"id":     reqID,
+		"tool":   toolName,
+		"args":   argsJSON,
+		"reason": reason,
 	}
+	s.permAsks.Store(reqID, payload)
+	s.EventCh <- Event{CH: "system", Data: payload}
 	return reqID
 }
 
@@ -167,6 +203,7 @@ func (s *Session) WaitForPermission(reqID string) (bool, string) {
 	}
 	ch := v.(chan permResponse)
 	defer s.permPending.Delete(reqID)
+	defer s.permAsks.Delete(reqID)
 
 	resp, ok := <-ch
 	if !ok {
@@ -203,16 +240,15 @@ func (s *Session) RequestQuestion(question, header string, options []string) (st
 		// []string 序列化不会失败；兜底成空数组，保证事件结构稳定
 		optionsJSON = []byte("[]")
 	}
-	s.EventCh <- Event{
-		CH: "system",
-		Data: map[string]string{
-			"event":    "user_question",
-			"id":       reqID,
-			"question": question,
-			"header":   header,
-			"options":  string(optionsJSON),
-		},
+	payload := map[string]string{
+		"event":    "user_question",
+		"id":       reqID,
+		"question": question,
+		"header":   header,
+		"options":  string(optionsJSON),
 	}
+	s.questionAsks.Store(reqID, payload)
+	s.EventCh <- Event{CH: "system", Data: payload}
 	return reqID, ch
 }
 
@@ -235,6 +271,26 @@ func (s *Session) ResolveQuestion(id, answer string, cancelled bool) {
 // DropQuestion 清理指定提问的等待通道（超时或取消时调用）。
 func (s *Session) DropQuestion(id string) {
 	s.questionPending.Delete(id)
+	s.questionAsks.Delete(id)
+}
+
+// PendingInteractions 返回当前待决的授权与提问事件负载（与 SSE 推送的 data 同构）。
+// 供 GET /api/status 携带：SSE 广播在订阅者缓冲满时非阻塞丢弃，前端断线/重载后
+// 据此恢复弹窗与运行态，避免后端永久等待一个前端从未看到的询问。
+func (s *Session) PendingInteractions() (perms []map[string]string, questions []map[string]string) {
+	s.permAsks.Range(func(_, v any) bool {
+		if m, ok := v.(map[string]string); ok {
+			perms = append(perms, m)
+		}
+		return true
+	})
+	s.questionAsks.Range(func(_, v any) bool {
+		if m, ok := v.(map[string]string); ok {
+			questions = append(questions, m)
+		}
+		return true
+	})
+	return perms, questions
 }
 
 // WorkDir 返回当前工作目录镜像（读锁保护）

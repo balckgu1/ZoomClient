@@ -34,6 +34,15 @@ export function ModelDialog({ mode, initial, onSave, onClose }: Props) {
     }
   }, [initial]);
 
+  // 模型表单属于非阻塞模态：Esc 直接关闭，不提交未保存值。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   // maskedHint 说明已保存的密钥与"留空即保持不变"的语义，避免用户以为密钥丢了。
   const maskedHint =
     mode === "edit" && initial?.api_key_set

@@ -3,7 +3,6 @@ package utils
 import (
 	"log"
 	"sync"
-
 	"zoomClient/model"
 
 	"github.com/spf13/viper"

@@ -248,6 +248,60 @@ func TestHandleStatus_IncludesWorkDirAndPermissionMode(t *testing.T) {
 	}
 }
 
+// TestHandleStatus_CarriesPendingInteractions 待决授权/提问必须出现在 /api/status：
+// SSE 广播可能丢事件，前端重连/重载后依赖这里恢复弹窗，否则后端永久等待。
+func TestHandleStatus_CarriesPendingInteractions(t *testing.T) {
+	srv := newTestServer(t, permission.ModeAuto, nil, nil)
+	srv.session.RecordID = "rec-1"
+
+	permID := srv.session.RequestPermission("run_bash", `{"command":"ls"}`, "需要执行命令")
+	qID, _ := srv.session.RequestQuestion("选哪个方案？", "方案确认", []string{"A", "B"})
+
+	rec := doJSON(t, srv, http.MethodGet, "/api/status", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	var resp struct {
+		RecordID           string              `json:"record_id"`
+		PendingPermissions []map[string]string `json:"pending_permissions"`
+		PendingQuestions   []map[string]string `json:"pending_questions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if resp.RecordID != "rec-1" {
+		t.Errorf("expected record_id rec-1, got %q", resp.RecordID)
+	}
+	if len(resp.PendingPermissions) != 1 || resp.PendingPermissions[0]["id"] != permID ||
+		resp.PendingPermissions[0]["tool"] != "run_bash" {
+		t.Errorf("pending_permissions 缺失或错误: %+v", resp.PendingPermissions)
+	}
+	if len(resp.PendingQuestions) != 1 || resp.PendingQuestions[0]["id"] != qID ||
+		resp.PendingQuestions[0]["options"] != `["A","B"]` {
+		t.Errorf("pending_questions 缺失或错误: %+v", resp.PendingQuestions)
+	}
+
+	// 回复后待决列表应清空
+	srv.session.ResolvePermission(permID, true, "")
+	if allow, _ := srv.session.WaitForPermission(permID); !allow {
+		t.Fatal("expected permission allowed")
+	}
+	srv.session.ResolveQuestion(qID, "A", false)
+	srv.session.DropQuestion(qID)
+
+	rec = doJSON(t, srv, http.MethodGet, "/api/status", "")
+	var resp2 struct {
+		PendingPermissions []map[string]string `json:"pending_permissions"`
+		PendingQuestions   []map[string]string `json:"pending_questions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if len(resp2.PendingPermissions) != 0 || len(resp2.PendingQuestions) != 0 {
+		t.Errorf("回复后待决列表应为空: %+v / %+v", resp2.PendingPermissions, resp2.PendingQuestions)
+	}
+}
+
 // ─── 上下文占用 ───
 
 // TestHandleContextUsage_ZeroCacheByDefault 未推送过快照时返回零值快照（前端据此显示占位）。

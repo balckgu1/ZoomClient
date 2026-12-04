@@ -61,8 +61,10 @@ export function TrendChart({ requests, events, selectedSeq, onSelect }: Props) {
     );
   }
 
-  const maxTotal = Math.max(...bars.map((b) => b.req.total), 1);
-  const maxAbsNet = Math.max(...bars.map((b) => Math.abs(b.net)), 1);
+  // reduce 求最大值而非 Math.max(...spread)：超长会话柱数可达数万，
+  // spread 会把全部元素压入调用栈，有溢出风险
+  const maxTotal = bars.reduce((m, b) => Math.max(m, b.req.total), 1);
+  const maxAbsNet = bars.reduce((m, b) => Math.max(m, Math.abs(b.net)), 1);
   const width = bars.length * (BAR_W + GAP) + GAP;
   const height = CHART_H + LABEL_H;
   // Delta 模式基线居中，正增长向上、压缩回落向下
@@ -183,7 +185,7 @@ export function TrendChart({ requests, events, selectedSeq, onSelect }: Props) {
             <div
               class="ctx-trend__tip"
               style={{
-                left: Math.min(GAP + hoverIdx * (BAR_W + GAP), width - 230),
+                left: Math.max(0, Math.min(GAP + hoverIdx * (BAR_W + GAP), width - 230)),
               }}
             >
               <div class="ctx-trend__tip-head">

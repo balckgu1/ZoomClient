@@ -1,0 +1,2 @@
+// Windows 可执行文件资源：Wails v2 固定从图标组 ID 3 读取窗口图标
+3 ICON "icon.ico"

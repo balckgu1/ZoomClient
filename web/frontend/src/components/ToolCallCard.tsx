@@ -20,14 +20,19 @@ export const ToolCallCard = memo(function ToolCallCard({ name, args, result, isE
   const [expanded, setExpanded] = useState(false);
   const toggle = () => setExpanded((v) => !v);
 
-  // 行数/字节/预览只在 result 变化时计算一次；预览截断只遍历前 N 个码点即停，
-  // 避免对几 MB 的工具输出做整串 Array.from / split 的每渲染开销。
-  const { lines, bytes, preview } = useMemo(() => {
-    if (result === undefined) return { lines: 0, bytes: 0, preview: "" };
-    const bytes = result.length;
-    const lines = result.split("\n").length;
+  // 行数/字符数/预览只在 result 变化时计算一次。
+  // 行数用循环计数而不是 split("\n")：几 MB 的工具输出 split 会整串分配数组；
+  // 预览截断只遍历前 N 个码点即停。长度口径是 UTF-16 码元（字符），不是字节，
+  // 中文内容下标"字节"会虚高一倍，故展示为"字符"。
+  const { lines, chars, preview } = useMemo(() => {
+    if (result === undefined) return { lines: 0, chars: 0, preview: "" };
+    const chars = result.length;
+    let lines = 1;
+    for (let i = 0; i < chars; i++) {
+      if (result.charCodeAt(i) === 10) lines++;
+    }
     let preview = result;
-    if (bytes > RESULT_PREVIEW_LEN) {
+    if (chars > RESULT_PREVIEW_LEN) {
       let out = "";
       let count = 0;
       for (const ch of result) {
@@ -36,7 +41,7 @@ export const ToolCallCard = memo(function ToolCallCard({ name, args, result, isE
       }
       preview = out + "…";
     }
-    return { lines, bytes, preview };
+    return { lines, chars, preview };
   }, [result]);
 
   const needsTruncate = result !== undefined && result.length > RESULT_PREVIEW_LEN;
@@ -53,12 +58,12 @@ export const ToolCallCard = memo(function ToolCallCard({ name, args, result, isE
   return (
     <div class={`rail rail--tool ${isError ? "is-error" : ""} ${isPending ? "is-pending" : ""}`}>
       <button class="tool__head" onClick={toggle} aria-expanded={expanded}>
-        <span class="tool__kind">tool</span>
+        <span class="tool__icon"><IconWrench size={13} /></span>
         <span class="tool__name">{name}</span>
         <span class={`tool__state ${stateClass}`}>{stateIcon}</span>
         {result !== undefined && (
           <span class="tool__brief">
-            <span>{lines} 行 / {bytes} 字节</span>
+            <span>{lines} 行 / {chars} 字符</span>
           </span>
         )}
         <span class="tool__chev"><IconChevronRight size={13} /></span>

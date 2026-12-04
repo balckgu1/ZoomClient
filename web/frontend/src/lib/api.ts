@@ -1,10 +1,28 @@
-const BASE = "";
+// API_BASE 默认为同源（浏览器版）。桌面壳（Wails）的 assetserver 会缓冲响应、
+// 无法承载 SSE 无限流，故壳在 index.html 注入 __ZC_BACKEND__ 指向进程内后端，
+// 前端据此直连后端 origin（CORS 已放行 wails.localhost）。
+export const API_BASE: string =
+  (window as unknown as { __ZC_BACKEND__?: string }).__ZC_BACKEND__ ?? "";
 
-async function post(path: string, body?: Record<string, unknown>): Promise<Response> {
+const BASE = API_BASE;
+
+// 默认请求超时：后端挂起时不让界面永久等待（模型连通性测试单独放宽）。
+const DEFAULT_TIMEOUT_MS = 15000;
+
+// request 统一的写请求入口：非 2xx 时抛出后端 error 字段；带超时中断。
+// 无 body 的 POST/PUT/PATCH 仍发 "{}"，与旧行为保持一致（部分 handler 会解码 body）。
+async function request(
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  body?: Record<string, unknown>,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
+): Promise<Response> {
+  const hasBody = method !== "DELETE";
   const res = await fetch(`${BASE}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : "{}",
+    method,
+    headers: hasBody ? { "Content-Type": "application/json" } : undefined,
+    body: hasBody ? JSON.stringify(body ?? {}) : undefined,
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
@@ -13,27 +31,22 @@ async function post(path: string, body?: Record<string, unknown>): Promise<Respo
   return res;
 }
 
-async function del(path: string): Promise<Response> {
-  const res = await fetch(`${BASE}${path}`, { method: "DELETE" });
+// get 统一的只读请求入口：失败抛出带 HTTP 状态码的错误，
+// 便于调用方区分 404（如未落盘空会话）与其它错误。
+async function get(path: string, timeoutMs: number = DEFAULT_TIMEOUT_MS): Promise<Response> {
+  const res = await fetch(`${BASE}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || res.statusText);
+    const e = new Error(res.statusText) as Error & { status?: number };
+    e.status = res.status;
+    throw e;
   }
   return res;
 }
 
-async function patch(path: string, body: Record<string, unknown>): Promise<Response> {
-  const res = await fetch(`${BASE}${path}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || res.statusText);
-  }
-  return res;
-}
+const post = (path: string, body?: Record<string, unknown>) => request("POST", path, body);
+const del = (path: string) => request("DELETE", path);
+const patch = (path: string, body: Record<string, unknown>) => request("PATCH", path, body);
+const put = (path: string, body: Record<string, unknown>) => request("PUT", path, body);
 
 export async function sendChat(message: string): Promise<void> {
   await post("/api/chat", { message });
@@ -72,14 +85,24 @@ export async function respondQuestion(
   await post("/api/question", { id, answer, cancelled });
 }
 
+// ─── 运行态 API ───
+
+import type { RunStatus } from "../types";
+
+// fetchStatus 查询后端运行态快照（GET /api/status）：
+// busy / 激活会话 / 待决授权与提问，供断线重连与页面重载后恢复前端状态。
+export async function fetchStatus(): Promise<RunStatus> {
+  const res = await get("/api/status");
+  return res.json();
+}
+
 // ─── 上下文占用 API ───
 
 import type { ContextUsage } from "../types";
 
 // fetchContextUsage 查询最近一次上下文占用快照（GET /api/context-usage）
 export async function fetchContextUsage(): Promise<ContextUsage> {
-  const res = await fetch(`${BASE}/api/context-usage`);
-  if (!res.ok) throw new Error(res.statusText);
+  const res = await get("/api/context-usage");
   return res.json();
 }
 
@@ -89,16 +112,14 @@ import type { ContextTimelineHead, ContextTimelineDetail } from "../types";
 
 // fetchContextTimeline 查询洞察头部快照（GET /api/context/timeline）
 export async function fetchContextTimeline(): Promise<ContextTimelineHead> {
-  const res = await fetch(`${BASE}/api/context/timeline`);
-  if (!res.ok) throw new Error(res.statusText);
+  const res = await get("/api/context/timeline");
   return res.json();
 }
 
 // fetchContextTimelineDetail 按需拉取洞察详情（GET /api/context/timeline/detail），
 // 仅在 Context 面板打开时调用。空集合兜底为 []：旧版后端可能序列化为 null。
 export async function fetchContextTimelineDetail(): Promise<ContextTimelineDetail> {
-  const res = await fetch(`${BASE}/api/context/timeline/detail`);
-  if (!res.ok) throw new Error(res.statusText);
+  const res = await get("/api/context/timeline/detail");
   const d = (await res.json()) as ContextTimelineDetail;
   d.requests ??= [];
   d.events ??= [];
@@ -113,8 +134,7 @@ export async function fetchContextTimelineDetail(): Promise<ContextTimelineDetai
 import type { SessionMeta, SessionRecord } from "../types";
 
 export async function fetchSessions(): Promise<SessionMeta[]> {
-  const res = await fetch(`${BASE}/api/sessions`);
-  if (!res.ok) throw new Error(res.statusText);
+  const res = await get("/api/sessions");
   return res.json();
 }
 
@@ -126,12 +146,7 @@ export async function createSession(): Promise<SessionMeta> {
 // loadSession 只读地拉取会话记录（GET 不再切换后端活跃会话）。
 // 失败时抛出带 HTTP 状态码的错误，便于调用方区分 404（未落盘空会话）与其它错误。
 export async function loadSession(id: string): Promise<SessionRecord> {
-  const res = await fetch(`${BASE}/api/sessions/${id}`);
-  if (!res.ok) {
-    const e = new Error(res.statusText) as Error & { status?: number };
-    e.status = res.status;
-    throw e;
-  }
+  const res = await get(`/api/sessions/${encodeURIComponent(id)}`);
   return res.json();
 }
 
@@ -142,11 +157,11 @@ export async function activateSession(id: string): Promise<void> {
 }
 
 export async function deleteSession(id: string): Promise<void> {
-  await del(`/api/sessions/${id}`);
+  await del(`/api/sessions/${encodeURIComponent(id)}`);
 }
 
 export async function renameSession(id: string, title: string): Promise<void> {
-  await patch(`/api/sessions/${id}`, { title });
+  await patch(`/api/sessions/${encodeURIComponent(id)}`, { title });
 }
 
 // ─── Model API ───
@@ -154,8 +169,7 @@ export async function renameSession(id: string, title: string): Promise<void> {
 import type { ModelPreset, ModelsResponse } from "../types";
 
 export async function fetchModels(): Promise<ModelsResponse> {
-  const res = await fetch(`${BASE}/api/models`);
-  if (!res.ok) throw new Error(res.statusText);
+  const res = await get("/api/models");
   return res.json();
 }
 
@@ -168,29 +182,17 @@ export async function selectModel(name: string): Promise<void> {
 }
 
 export async function deleteModel(name: string): Promise<void> {
-  await del(`/api/models/${name}`);
+  await del(`/api/models/${encodeURIComponent(name)}`);
 }
 
+// testModel 连通性测试要真实请求一次 LLM，超时放宽到 60s
 export async function testModel(preset: ModelPreset): Promise<{ status: string; message: string }> {
-  const res = await post("/api/models/test", preset as unknown as Record<string, unknown>);
+  const res = await request("POST", "/api/models/test", preset as unknown as Record<string, unknown>, 60000);
   return res.json();
 }
 
-async function put(path: string, body: Record<string, unknown>): Promise<Response> {
-  const res = await fetch(`${BASE}${path}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || res.statusText);
-  }
-  return res;
-}
-
 export async function updateModel(name: string, preset: ModelPreset): Promise<void> {
-  await put(`/api/models/${name}`, preset as unknown as Record<string, unknown>);
+  await put(`/api/models/${encodeURIComponent(name)}`, preset as unknown as Record<string, unknown>);
 }
 
 // ─── 工作目录 API ───
@@ -199,8 +201,7 @@ import type { PermissionConfig, PermissionMode, PermissionRule } from "../types"
 
 // fetchWorkDir 查询当前工作目录（GET /api/workdir）
 export async function fetchWorkDir(): Promise<string> {
-  const res = await fetch(`${BASE}/api/workdir`);
-  if (!res.ok) throw new Error(res.statusText);
+  const res = await get("/api/workdir");
   const data = await res.json();
   return (data.path as string) || "";
 }
@@ -212,12 +213,24 @@ export async function setWorkDir(path: string): Promise<void> {
   await post("/api/workdir", { path });
 }
 
+// ─── Git 状态 API ───
+
+import type { GitStatus } from "../types";
+
+// fetchGitStatus 拉取当前工作目录的只读 git 快照（GET /api/git/status），
+// 供工作台右侧上下文栏展示分支与变更。非 git 仓库时返回 is_repo=false。
+export async function fetchGitStatus(): Promise<GitStatus> {
+  const res = await get("/api/git/status");
+  const data = (await res.json()) as GitStatus;
+  data.files ??= [];
+  return data;
+}
+
 // ─── 权限配置 API ───
 
 // fetchPermissionConfig 查询当前权限配置（GET /api/permission/config）
 export async function fetchPermissionConfig(): Promise<PermissionConfig> {
-  const res = await fetch(`${BASE}/api/permission/config`);
-  if (!res.ok) throw new Error(res.statusText);
+  const res = await get("/api/permission/config");
   return res.json();
 }
 
@@ -241,8 +254,7 @@ import type { SkillMeta } from "../types";
 // 后端约定 skills 恒为数组，这里仍兜底一次 null：技能目录属于可选能力，
 // 拉取失败或旧版二进制缺字段时退化为空列表，不应让整个输入框报错。
 export async function fetchSkills(): Promise<SkillMeta[]> {
-  const res = await fetch(`${BASE}/api/skills`);
-  if (!res.ok) throw new Error(res.statusText);
+  const res = await get("/api/skills");
   const data = await res.json();
   return (data.skills as SkillMeta[]) || [];
 }

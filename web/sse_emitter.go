@@ -71,13 +71,18 @@ func (e *SseEmitter) EmitDone() {
 
 // ─── 工具事件 ───
 
-func (e *SseEmitter) EmitToolCall(id, name, argsPreview string) {
-	e.emit("agent", map[string]string{
+func (e *SseEmitter) EmitToolCall(id, name, argsPreview string, file *tools.FileOp) {
+	data := map[string]any{
 		"type": "tool_call",
 		"id":   id,
 		"name": name,
 		"args": argsPreview,
-	})
+	}
+	// 写文件类调用附带结构化摘要：args 是截断预览，前端无法解析出完整参数
+	if file != nil {
+		data["file"] = file
+	}
+	e.emit("agent", data)
 }
 
 func (e *SseEmitter) EmitToolResult(id, name, content string, isError bool) {

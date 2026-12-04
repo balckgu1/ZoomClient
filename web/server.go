@@ -105,6 +105,9 @@ func (s *Server) registerRoutes() {
 	// ─── 工作目录端点（GET 查询 / POST 切换）───
 	s.mux.HandleFunc("/api/workdir", s.handleWorkDir)
 
+	// ─── Git 状态端点（GET 只读快照，供工作台右侧上下文栏）───
+	s.mux.HandleFunc("/api/git/status", s.handleGitStatus)
+
 	// ─── 技能目录端点（GET 列出全部已加载 skill，供输入框 "/" 扩展框使用）───
 	s.mux.HandleFunc("/api/skills", s.handleSkills)
 
@@ -168,6 +171,10 @@ func isLocalOrigin(origin string) bool {
 	}
 	switch u.Hostname() {
 	case "localhost", "127.0.0.1", "::1":
+		return true
+	case "wails.localhost":
+		// Wails 桌面壳 WebView2 的本地 origin：与 loopback 同属本机可信来源，
+		// 桌面窗口内的前端直连后端 API/SSE 时需要 CORS 放行
 		return true
 	default:
 		return false

@@ -52,7 +52,7 @@ export function ContextRail({ git, plan, title, turnCount, model, workDir, onRef
       <section class="crail__section">
         <div class="crail__head">
           <span class="eyebrow">Git 工具</span>
-          <button class="crail__icon-btn" onClick={onRefreshGit} title="刷新 Git 状态">
+          <button class="crail__icon-btn" onClick={onRefreshGit} title="刷新 Git 状态" aria-label="刷新 Git 状态">
             <IconRefresh size={12} />
           </button>
         </div>

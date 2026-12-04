@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 
 // ConfirmDialog 的 props
 interface Props {
@@ -35,6 +35,15 @@ export function ConfirmDialog({
     if (e.key === "Escape") onCancel();
     if (e.key === "Enter") void handleConfirm();
   };
+
+  // 焦点尚未进入弹窗时也允许 Esc 取消。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !submitting) onCancel();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onCancel, submitting]);
 
   return (
     <div class="modal-overlay" onClick={onCancel}>

@@ -4,7 +4,7 @@
 // 对照 ZCode 桌面顶栏的信息密度：标题为主，路径与分支为次级 mono 信息。
 import type { AppState } from "../types";
 import { workDirBaseName } from "../lib/labels";
-import { IconFolder, IconGitBranch, IconPanelRight } from "../lib/icons";
+import { IconFolder, IconGitBranch, IconPanelLeft, IconPanelRight } from "../lib/icons";
 
 interface Props {
   status: AppState;
@@ -17,11 +17,25 @@ interface Props {
   // railOpen 右侧上下文栏是否展开
   railOpen: boolean;
   onToggleRail: () => void;
+  // sidebarOpen / onToggleSidebar 供窄屏打开左栏抽屉
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
 }
 
-export function StatusBar({ status, workDir, title, branch, railOpen, onToggleRail }: Props) {
+export function StatusBar({
+  status, workDir, title, branch, railOpen, onToggleRail, sidebarOpen, onToggleSidebar,
+}: Props) {
   return (
     <header class={`topbar ${status.busy ? "is-live" : ""}`}>
+      <button
+        class="topbar__sidebar-toggle"
+        onClick={onToggleSidebar}
+        title={sidebarOpen ? "关闭导航" : "打开导航"}
+        aria-label={sidebarOpen ? "关闭导航" : "打开导航"}
+        aria-expanded={sidebarOpen}
+      >
+        <IconPanelLeft size={15} />
+      </button>
       <div class="topbar__left">
         <span class="topbar__title" title={title}>{title || "新会话"}</span>
         <span class="topbar__crumb" title={workDir || "未设置工作目录"}>
@@ -38,7 +52,7 @@ export function StatusBar({ status, workDir, title, branch, railOpen, onToggleRa
       <div class="topbar__right">
         <span class="filament" aria-hidden="true" />
         <span class="topbar__turn">
-          <span class="eyebrow">turn</span> {status.turnCount}
+          <span class="eyebrow">轮次</span> {status.turnCount}
         </span>
         <span class={`topbar__conn ${status.connected ? "is-on" : "is-off"}`}>
           {/* 指示灯必须跟随连接状态，否则断线时会显示成"绿灯 + 未连接" */}
@@ -49,6 +63,7 @@ export function StatusBar({ status, workDir, title, branch, railOpen, onToggleRa
           class={`topbar__rail-toggle ${railOpen ? "is-on" : ""}`}
           onClick={onToggleRail}
           title={railOpen ? "收起上下文栏" : "展开上下文栏"}
+          aria-label={railOpen ? "收起上下文栏" : "展开上下文栏"}
           aria-pressed={railOpen}
         >
           <IconPanelRight size={14} />

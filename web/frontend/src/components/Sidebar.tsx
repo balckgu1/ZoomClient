@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import type { SessionMeta } from "../types";
 import { workDirBaseName } from "../lib/labels";
 import {
-  IconBolt, IconFolder, IconPlus, IconPencil, IconTrash, IconBook,
+  IconBolt, IconClose, IconFolder, IconPlus, IconPencil, IconTrash, IconBook,
 } from "../lib/icons";
 
 interface SidebarProps {
@@ -14,6 +14,10 @@ interface SidebarProps {
   connected: boolean;
   // workDir 用于底部展示当前工作目录
   workDir: string;
+  // open 控制窄屏抽屉是否展开；桌面端无视觉影响
+  open?: boolean;
+  // onClose 关闭窄屏抽屉；桌面端不渲染入口
+  onClose?: () => void;
   onSelect: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
@@ -22,6 +26,21 @@ interface SidebarProps {
   onOpenWorkDir: () => void;
   // onOpenSkills 打开技能目录面板
   onOpenSkills: () => void;
+}
+
+// formatRelativeTime 把会话更新时间压成侧栏可扫描的短标签。
+function formatRelativeTime(iso: string): string {
+  const timestamp = Date.parse(iso);
+  if (!Number.isFinite(timestamp)) return "";
+  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (seconds < 60) return "刚刚";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} 分`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 时`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} 天`;
+  return new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" }).format(timestamp);
 }
 
 // groupByWorkspace 按工作目录把会话分成若干组：同一工作区的会话归为一组，
@@ -54,6 +73,8 @@ export function Sidebar({
   runningId,
   connected,
   workDir,
+  open = false,
+  onClose,
   onSelect,
   onNew,
   onDelete,
@@ -90,12 +111,17 @@ export function Sidebar({
   };
 
   return (
-    <aside class="sidebar">
+    <aside class={`sidebar ${open ? "is-open" : ""}`}>
       {/* 品牌区 */}
       <div class="sidebar__brand">
         <span class="sidebar__mark"><IconBolt size={15} /></span>
         <span class="sidebar__name">ZoomClient</span>
         <span class="sidebar__mode">web</span>
+        {onClose && (
+          <button class="sidebar__close" onClick={onClose} aria-label="关闭导航" title="关闭导航">
+            <IconClose size={15} />
+          </button>
+        )}
       </div>
 
       {/* 主操作导航：新任务 / 打开工作区 / 技能 */}
@@ -136,7 +162,17 @@ export function Sidebar({
               <div
                 key={s.id}
                 class={`sidebar__item ${s.id === currentId ? "is-active" : ""}`}
+                role="button"
+                tabIndex={0}
+                aria-current={s.id === currentId ? "page" : undefined}
                 onClick={() => onSelect(s.id)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelect(s.id);
+                  }
+                }}
               >
                 {editingId === s.id ? (
                   <input
@@ -150,11 +186,18 @@ export function Sidebar({
                   />
                 ) : (
                   <>
+                    {s.id === runningId && (
+                      <span class="sidebar__running" role="status" aria-label="运行中" />
+                    )}
                     <span class="sidebar__title">{s.title}</span>
+                    <span class="sidebar__meta" title={s.updated_at}>
+                      {formatRelativeTime(s.updated_at)}
+                    </span>
                     <div class="sidebar__tools">
                       <button
                         class="sidebar__tool"
                         title="重命名"
+                        aria-label="重命名"
                         onClick={(e) => {
                           e.stopPropagation();
                           startRename(s.id, s.title);
@@ -165,6 +208,7 @@ export function Sidebar({
                       <button
                         class="sidebar__tool sidebar__tool--danger"
                         title={s.id === runningId ? "运行中的会话不可删除" : "删除"}
+                        aria-label={s.id === runningId ? "运行中的会话不可删除" : "删除"}
                         disabled={s.id === runningId}
                         onClick={(e) => {
                           e.stopPropagation();

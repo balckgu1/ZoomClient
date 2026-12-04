@@ -217,11 +217,26 @@ export const IconRefresh = (p: IconProps) => (
   </Icon>
 );
 
+/** 左侧面板开关：带左栏的矩形 */
+export const IconPanelLeft = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M9 4v16" />
+  </Icon>
+);
+
 /** 右侧面板开关：带右栏的矩形 */
 export const IconPanelRight = (p: IconProps) => (
   <Icon {...p}>
     <rect x="3" y="4" width="18" height="16" rx="2" />
     <path d="M15 4v16" />
+  </Icon>
+);
+
+/** 压缩：四角向中心收拢 */
+export const IconCompress = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
   </Icon>
 );
 

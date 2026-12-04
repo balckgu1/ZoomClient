@@ -112,6 +112,7 @@ export function MessageList({ messages, agentPhase, toolName, sessionId, onSugge
     () => new Map(turnChanges.map((tc) => [tc.afterId, tc])),
     [turnChanges]
   );
+  const latestChangeId = turnChanges[turnChanges.length - 1]?.afterId;
 
   // 判断用户是否在底部附近（距离底部 80px 以内视为"在底部"）
   const isNearBottom = useCallback(() => {
@@ -190,7 +191,7 @@ export function MessageList({ messages, agentPhase, toolName, sessionId, onSugge
           const node = renderMessage(msg);
           const tc = changesByAfterId.get(msg._id);
           return tc
-            ? [node, <FileChangesCard key={`fc-${tc.afterId}`} changes={tc} />]
+            ? [node, <FileChangesCard key={`fc-${tc.afterId}`} changes={tc} defaultOpen={tc.afterId === latestChangeId} />]
             : [node];
         })}
         <AgentStatus phase={agentPhase} toolName={toolName} />

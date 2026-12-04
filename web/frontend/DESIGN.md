@@ -662,6 +662,7 @@ ZoomClient 是开发者智能体工作台，CLI、Web 与桌面端共享同一�
 
 ## Known Gaps
 
-- **实现漂移**：当前 `src/style.css` 仍包含紫色墨层、mauve 主按钮、紫色选中竖线和通长右栏；这些是实现待迁移项，不是另一套可混用的主题。迁移完成后应删除本缺口并通过桌面与 Web 截图验收。
 - **Light theme**：`needs-design-decision`。当前证据只确定深色目标；新增浅色主题时必须重新定义完整语义 token 对，不得简单反转深色色值。
+- **Blocking dialogs**：权限确认与结构化提问必须由用户显式处理，因此不响应普通 Esc 取消；Esc 仅关闭设置、技能、工作目录等非阻塞面板。
 - **右栏写操作**：ZoomClient 当前只定义只读 Git 快照与刷新。Commit、Undo、Diff 回放等能力在后端契约明确前不进入视觉稿。
+- **Visual baseline**：仓库尚未保存经设计确认的截图基线；当前视觉验收依据 ZCode 参考图、本文件和本地浏览器检查，后续应补入 `.design-qa/expected/` 防止回归。

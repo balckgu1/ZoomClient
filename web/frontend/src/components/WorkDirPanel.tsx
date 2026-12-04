@@ -36,6 +36,15 @@ export function WorkDirPanel({ current, onSave, onClose }: Props) {
     setPath(current);
   }, [current]);
 
+  // 模态打开期间焦点可能仍在 body，Esc 必须由全局监听兜底。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   // handleSave 做基本校验后提交，空路径与未变更不发起请求
   const handleSave = () => {
     const trimmed = path.trim();
@@ -79,7 +88,7 @@ export function WorkDirPanel({ current, onSave, onClose }: Props) {
       <div class="panel-dialog" onClick={(e) => e.stopPropagation()} onKeyDown={handleKeyDown}>
         <div class="panel-dialog__header">
           <h3>切换工作目录</h3>
-          <button class="panel-dialog__close" onClick={onClose} title="关闭">&times;</button>
+          <button class="panel-dialog__close" onClick={onClose} title="关闭" aria-label="关闭">&times;</button>
         </div>
 
         <div class="panel-dialog__body">

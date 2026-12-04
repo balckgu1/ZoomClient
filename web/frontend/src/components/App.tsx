@@ -112,11 +112,38 @@ export function App() {
   // skillsPrefill 从技能面板"使用"回填输入框的文本；seq 保证重复点击同一技能也生效
   const [skillsPrefill, setSkillsPrefill] = useState<{ text: string; seq: number } | null>(null);
 
-  // 右侧上下文栏：git 快照 + 展开态（展开态持久化到 localStorage）
+  // 右侧上下文栏：git 快照 + 展开态（展开态持久化到 localStorage）。
+  // 窄屏默认收起，避免首次打开时浮层遮住对话。
   const [git, setGit] = useState<GitStatus | null>(null);
   const [railOpen, setRailOpen] = useState<boolean>(() => {
-    try { return localStorage.getItem("zc.rail") !== "0"; } catch { return true; }
+    try {
+      if (window.innerWidth <= 1180) return false;
+      return localStorage.getItem("zc.rail") !== "0";
+    } catch {
+      return true;
+    }
   });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Esc 关闭窄屏导航抽屉。
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSidebarOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [sidebarOpen]);
+
+  // 窄屏右栏以浮层呈现时，Esc 同样可以关闭。
+  useEffect(() => {
+    if (!railOpen || window.innerWidth > 1180) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setRailOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [railOpen]);
 
   // Session state
   const [sessions, setSessions] = useState<SessionMeta[]>([]);
@@ -1003,15 +1030,35 @@ export function App() {
         runningId={busy ? runningSessionId.current : ""}
         connected={connected}
         workDir={workDir}
-        onSelect={handleSelectSession}
-        onNew={handleNewSession}
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        onSelect={(id) => {
+          setSidebarOpen(false);
+          handleSelectSession(id);
+        }}
+        onNew={() => {
+          setSidebarOpen(false);
+          handleNewSession();
+        }}
         onDelete={handleDeleteSession}
         onRename={handleRenameSession}
-        onOpenWorkDir={() => setShowWorkDir(true)}
-        onOpenSkills={() => setShowSkills(true)}
+        onOpenWorkDir={() => {
+          setSidebarOpen(false);
+          setShowWorkDir(true);
+        }}
+        onOpenSkills={() => {
+          setSidebarOpen(false);
+          setShowSkills(true);
+        }}
       />
+      {sidebarOpen && (
+        <button
+          class="sidebar-scrim"
+          aria-label="关闭导航"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
       <div class="app-main">
-        <TodoPlanProgress plan={todoPlan} />
         <StatusBar
           status={{ messages, model, connected, busy: viewingRunning && busy, turnCount, pendingPermission: permission }}
           workDir={workDir}
@@ -1019,14 +1066,54 @@ export function App() {
           branch={git?.is_repo ? git.branch : ""}
           railOpen={railOpen}
           onToggleRail={toggleRail}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen((value) => !value)}
         />
-        <MessageList
-          messages={messages}
-          agentPhase={displayPhase}
-          toolName={displayTool}
-          sessionId={currentSessionId}
-          onSuggestion={handleSend}
-        />
+        <div class="workbench">
+          <div class="workspace">
+            <TodoPlanProgress plan={todoPlan} />
+            <MessageList
+              messages={messages}
+              agentPhase={displayPhase}
+              toolName={displayTool}
+              sessionId={currentSessionId}
+              onSuggestion={handleSend}
+            />
+            <Composer
+              disabled={busy}
+              busy={viewingRunning && busy}
+              stopping={viewingRunning && stopping}
+              workDir={workDir}
+              permissionMode={permissionConfig.mode}
+              models={models}
+              activeModel={activeModel}
+              contextUsage={contextUsage}
+              skills={skills}
+              prefill={skillsPrefill}
+              onSend={handleSend}
+              onSlashCommand={handleSlashCommand}
+              onStop={handleStop}
+              onOpenWorkDir={() => setShowWorkDir(true)}
+              onOpenPermission={() => setShowPermission(true)}
+              onSelectModel={handleModelSelect}
+              onAddModel={handleModelAdd}
+              onEditModel={handleModelEdit}
+              onCompact={handleCompact}
+              onOpenContext={() => setShowContext(true)}
+            />
+          </div>
+          {railOpen && (
+            <ContextRail
+              git={git}
+              plan={todoPlan}
+              title={currentTitle}
+              turnCount={turnCount}
+              model={model || activeModel}
+              workDir={workDir}
+              onRefreshGit={refreshGit}
+            />
+          )}
+        </div>
         {currentToast && (
           <div class={`toast ${currentToast.tone === "ok" ? "toast--ok" : currentToast.tone === "error" ? "toast--error" : ""}`}>
             {currentToast.tone === "ok"
@@ -1053,28 +1140,6 @@ export function App() {
             onCancel={() => setDeleteTarget(null)}
           />
         )}
-        <Composer
-          disabled={busy}
-          busy={viewingRunning && busy}
-          stopping={viewingRunning && stopping}
-          workDir={workDir}
-          permissionMode={permissionConfig.mode}
-          models={models}
-          activeModel={activeModel}
-          contextUsage={contextUsage}
-          skills={skills}
-          prefill={skillsPrefill}
-          onSend={handleSend}
-          onSlashCommand={handleSlashCommand}
-          onStop={handleStop}
-          onOpenWorkDir={() => setShowWorkDir(true)}
-          onOpenPermission={() => setShowPermission(true)}
-          onSelectModel={handleModelSelect}
-          onAddModel={handleModelAdd}
-          onEditModel={handleModelEdit}
-          onCompact={handleCompact}
-          onOpenContext={() => setShowContext(true)}
-        />
         {showWorkDir && (
           <WorkDirPanel
             current={workDir}
@@ -1100,17 +1165,6 @@ export function App() {
           />
         )}
       </div>
-      {railOpen && (
-        <ContextRail
-          git={git}
-          plan={todoPlan}
-          title={currentTitle}
-          turnCount={turnCount}
-          model={model || activeModel}
-          workDir={workDir}
-          onRefreshGit={refreshGit}
-        />
-      )}
     </div>
   );
 }

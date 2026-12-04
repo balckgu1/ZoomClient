@@ -214,7 +214,6 @@ export function Composer({
             onBlur={() => setFocused(false)}
             rows={1}
             aria-label="消息输入框"
-            aria-expanded={menuOpen}
             aria-controls={menuOpen ? "slash-menu" : undefined}
             aria-autocomplete="list"
           />

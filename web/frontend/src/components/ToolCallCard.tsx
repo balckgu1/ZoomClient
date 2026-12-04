@@ -58,7 +58,7 @@ export const ToolCallCard = memo(function ToolCallCard({ name, args, result, isE
   return (
     <div class={`rail rail--tool ${isError ? "is-error" : ""} ${isPending ? "is-pending" : ""}`}>
       <button class="tool__head" onClick={toggle} aria-expanded={expanded}>
-        <span class="tool__kind">tool</span>
+        <span class="tool__icon"><IconWrench size={13} /></span>
         <span class="tool__name">{name}</span>
         <span class={`tool__state ${stateClass}`}>{stateIcon}</span>
         {result !== undefined && (

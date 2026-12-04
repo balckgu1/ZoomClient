@@ -1,5 +1,6 @@
 import { useRef, useState, useEffect } from "preact/hooks";
 import type { ContextUsage } from "../types";
+import { IconCompress } from "../lib/icons";
 
 // Props —— 上下文占用快照与主动压缩回调
 interface Props {
@@ -94,7 +95,7 @@ export function ContextUsageMeter({ usage, onCompact, onOpenDetail }: Props) {
             ))}
           </ul>
           <button class="ctx-meter__compact" onClick={onCompact}>
-            <span class="ctx-meter__compact-icon">🗜</span>
+            <IconCompress size={13} />
             压缩上下文
           </button>
           <button class="ctx-meter__detail" onClick={onOpenDetail}>
@@ -106,7 +107,7 @@ export function ContextUsageMeter({ usage, onCompact, onOpenDetail }: Props) {
         class="ctx-meter__trigger"
         onClick={handleClick}
         title="上下文窗口占用"
-        aria-label="上下文窗口占用"
+        aria-label={loaded ? `上下文窗口占用 ${total}%` : "上下文窗口占用"}
       >
         <span class="ctx-meter__mini-track">
           <span

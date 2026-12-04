@@ -3,6 +3,7 @@
 // 技能目录面板（模态）：列出后端已加载的全部 skill 元信息。
 // 与输入框 "/" 扩展框互补——这里供浏览与了解，真正使用仍通过
 // "/技能名 任务描述" 让模型调用 load_skill 载入正文。
+import { useEffect } from "preact/hooks";
 import type { SkillMeta } from "../types";
 import { IconBook } from "../lib/icons";
 
@@ -14,6 +15,14 @@ interface Props {
 }
 
 export function SkillsPanel({ skills, onClose, onUse }: Props) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   return (
     <div class="modal-overlay" onClick={onClose}>
       <div
@@ -23,7 +32,7 @@ export function SkillsPanel({ skills, onClose, onUse }: Props) {
       >
         <div class="panel-dialog__header">
           <h3>技能目录（{skills.length}）</h3>
-          <button class="panel-dialog__close" onClick={onClose} title="关闭">&times;</button>
+          <button class="panel-dialog__close" onClick={onClose} title="关闭" aria-label="关闭">&times;</button>
         </div>
 
         <div class="panel-dialog__body skills">

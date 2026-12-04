@@ -42,6 +42,15 @@ export function PermissionPanel({ config, onSave, onClose }: Props) {
     setAllowRules(c.allow_rules || []);
   }, [configKey]);
 
+  // 保存中不允许 Esc 丢弃提交中的编辑，其余情况与其他模态保持一致。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !saving) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, saving]);
+
   // beginAdd 打开指定分区的新增表单
   const beginAdd = (section: "deny" | "allow") => {
     setAdding(section);
@@ -89,7 +98,7 @@ export function PermissionPanel({ config, onSave, onClose }: Props) {
       <div class="panel-dialog panel-dialog--wide" onClick={(e) => e.stopPropagation()}>
         <div class="panel-dialog__header">
           <h3>权限管理</h3>
-          <button class="panel-dialog__close" onClick={onClose} title="关闭">&times;</button>
+          <button class="panel-dialog__close" onClick={onClose} title="关闭" aria-label="关闭">&times;</button>
         </div>
 
         <div class="panel-dialog__body">

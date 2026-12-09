@@ -51,7 +51,7 @@ func (t EditFileTool) Call(args map[string]any, ToolCtx *ToolContext) ToolResult
 	if ToolCtx.Logger != nil {
 		ToolCtx.Logger.Info("Editing file", zap.String("session", ToolCtx.SessionID), zap.String("filename", filename), zap.String("workdir", targetPath))
 	}
-	file, err := os.OpenFile(targetPath, os.O_RDWR, 0644)
+	file, err := os.OpenFile(targetPath, os.O_RDWR|os.O_TRUNC, 0644)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return ToolResult{

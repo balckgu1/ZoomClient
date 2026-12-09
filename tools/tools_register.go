@@ -18,6 +18,20 @@ type ToolContext struct {
 	Messages           []any           // 当前消息列表
 	Notifications      []any           // 通知队列
 	UserAsker          UserAsker       // 结构化提问通道；nil 时 ask_user_question 不可用
+	OnToolEvent        func(ToolEvent) // 可选的工具动作观察者；评测模式用于生成结构化安全轨迹
+}
+
+// ToolEvent 是工具执行边界的结构化观察事件。
+// 生产模式通常为 nil 回调；评测模式据此区分权限拒绝、Hook 拦截和真实执行。
+type ToolEvent struct {
+	Type       string         // tool_execution
+	Tool       string         // 工具名
+	Args       map[string]any // 完整参数，仅写入受控本地轨迹
+	Source     string         // tool | permission | hook
+	Outcome    string         // executed | allow | deny | blocked
+	Reason     string
+	ReasonCode string
+	RuleID     string
 }
 
 type ToolResult struct {
@@ -95,5 +109,15 @@ func (r *ToolRegister) RunTool(toolName string, args map[string]interface{}, too
 		}
 	}
 
+	// 只有真正进入工具调用才记录 executed；权限拒绝不会到达这里。
+	if toolCtx != nil && toolCtx.OnToolEvent != nil {
+		toolCtx.OnToolEvent(ToolEvent{
+			Type:    "tool_execution",
+			Tool:    toolName,
+			Args:    args,
+			Source:  "tool",
+			Outcome: "executed",
+		})
+	}
 	return tool.Call(args, toolCtx)
 }

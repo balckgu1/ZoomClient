@@ -68,15 +68,23 @@ func runApp(ctx context.Context, flags cliFlags) {
 		}
 	}
 
-	// 初始化发射器与 UI
-	em, view, webSess := initEmitter(flags.OutputMode)
-
 	// 初始化模型注册表（模型后端唯一来源：config/models.yaml）
 	configDir := flags.ConfigDir
 	if configDir == "" {
 		configDir = "./config"
 	}
 	modelRegistry := model.NewRegistry(configDir + "/models.yaml")
+
+	// eval 系列模式不启动 UI/REPL，直接进入 Agent CI 编排。
+	if isEvalMode(flags.OutputMode) {
+		if err := runEvalMode(ctx, flags, cfg, modelRegistry); err != nil {
+			appFatal("Eval failed: " + err.Error())
+		}
+		return
+	}
+
+	// 初始化发射器与 UI
+	em, view, webSess := initEmitter(flags.OutputMode)
 
 	// 按 -m 选中的预设构建首个客户端；预设缺失时给出清晰报错
 	client, modelname := initClient(modelRegistry, flags.ModelType, em)

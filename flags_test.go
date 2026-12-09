@@ -40,3 +40,21 @@ func TestParseFlagsValues(t *testing.T) {
 		t.Fatalf("ConfigDir = %q, 期望 /tmp/cfg", f.ConfigDir)
 	}
 }
+
+// TestParseFlagsEval 覆盖 eval 模式参数与参考模型。
+func TestParseFlagsEval(t *testing.T) {
+	f := parseFlagsFrom([]string{
+		"-mode", "eval-agent", "-models", "openai,anthropic", "-reference-model", "anthropic",
+		"-eval-cases", "cases", "-eval-runs", "runs", "-eval-baseline", "base.json",
+		"-eval-pricing", "pricing.yaml", "-eval-bundle", "bundle", "-eval-promote",
+	})
+	if f.OutputMode != "eval-agent" || f.ModelsCSV != "openai,anthropic" || f.ReferenceModel != "anthropic" {
+		t.Fatalf("eval flags = %+v", f)
+	}
+	if f.EvalCasesDir != "cases" || f.EvalRunsDir != "runs" || f.EvalBaselinePath != "base.json" || f.EvalPricingPath != "pricing.yaml" || f.EvalBundleDir != "bundle" {
+		t.Fatalf("eval paths = %+v", f)
+	}
+	if !f.EvalPromote {
+		t.Fatal("EvalPromote should be true")
+	}
+}

@@ -1,0 +1,16 @@
+schemaVersion: 1
+# 价格表版本
+version: "deepseek-pricing-2026-12"
+# 价格生效日期
+effectiveDate: "2026-12-07"
+currency: USD
+
+models:
+  - providerID: deepseek
+    backend: openai
+    modelName: deepseek-flash
+    # 单位：美元 / 100 万 token
+    inputPerMTokens: "0.3"
+    outputPerMTokens: "1.2"
+    # 可选：缓存命中输入价格
+    cacheHitInputPerMTokens: "0.01"

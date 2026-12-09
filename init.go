@@ -33,12 +33,21 @@ import (
 
 // cliFlags 保存解析后的命令行标志。
 type cliFlags struct {
-	ModelType  string
-	OutputMode string
-	ConfigDir  string
-	WebPort    int
-	WorkDir    string
-	NoBrowser  bool // NoBrowser 抑制 web 模式启动时自动打开浏览器（桌面端使用）
+	ModelType        string
+	OutputMode       string
+	ConfigDir        string
+	WebPort          int
+	WorkDir          string
+	NoBrowser        bool   // NoBrowser 抑制 web 模式启动时自动打开浏览器（桌面端使用）
+	ModelsCSV        string // eval 模式模型预设列表；空时回退到 -m
+	ReferenceModel   string // 多模型横评参考模型 ID
+	EvalCasesDir     string
+	EvalRunsDir      string
+	EvalBaselinePath string
+	EvalPricingPath  string
+	EvalBundleDir    string
+	EvalPromote      bool
+	EvalProgress     string // eval 进度显示：auto/on/off
 }
 
 // parseFlags 解析 os.Args 中的命令行标志。
@@ -51,12 +60,21 @@ func parseFlagsFrom(args []string) cliFlags {
 	var f cliFlags
 	fs := flag.NewFlagSet(os.Args[0], flag.ExitOnError)
 	fs.StringVar(&f.ModelType, "m", "openai", "Model preset name from config/models.yaml (e.g. openai | ollama | anthropic), default: openai")
-	fs.StringVar(&f.OutputMode, "mode", "cli", "Output mode: cli (terminal) | web (browser UI)")
+	fs.StringVar(&f.OutputMode, "mode", "cli", "Output mode: cli | web | eval | eval-prepare | eval-agent | eval-verify")
 	webAlias := fs.Bool("web", false, "Shorthand for -mode web (deprecated, use -mode web)")
 	fs.StringVar(&f.ConfigDir, "config-dir", "", "Config directory path (default: ./config)")
 	fs.StringVar(&f.WorkDir, "workdir", "", "Project working directory (default: current directory)")
 	fs.IntVar(&f.WebPort, "port", 8080, "Web server port (web mode only)")
 	fs.BoolVar(&f.NoBrowser, "no-browser", false, "Do not open browser on web mode startup")
+	fs.StringVar(&f.ModelsCSV, "models", "", "Eval model preset list, comma separated (default: -m)")
+	fs.StringVar(&f.ReferenceModel, "reference-model", "", "Eval comparison reference model ID (default: first model)")
+	fs.StringVar(&f.EvalCasesDir, "eval-cases", "evals/cases", "Eval case directory")
+	fs.StringVar(&f.EvalRunsDir, "eval-runs", ".eval/runs", "Eval run artifacts directory")
+	fs.StringVar(&f.EvalBaselinePath, "eval-baseline", "evals/baseline.json", "Eval baseline path")
+	fs.StringVar(&f.EvalPricingPath, "eval-pricing", "evals/pricing.yaml", "Eval pricing table path")
+	fs.StringVar(&f.EvalBundleDir, "eval-bundle", "", "Agent bundle directory (eval-prepare output / eval-agent input / eval-verify input)")
+	fs.BoolVar(&f.EvalPromote, "eval-promote", false, "Explicitly promote a complete passing run to baseline")
+	fs.StringVar(&f.EvalProgress, "eval-progress", "auto", "Eval progress display: auto | on | off (also writes progress.jsonl in run dir)")
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}

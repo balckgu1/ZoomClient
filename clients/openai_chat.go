@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 	"zoomClient/tools"
 )
@@ -259,9 +260,13 @@ func ToolsSchemaBytes(toolList []tools.Tool) int {
 func convertToOpenAIMessages(messages []Message) []OpenAIMessage {
 	result := make([]OpenAIMessage, 0, len(messages))
 	for _, msg := range messages {
+		content := msg.Content
+		if msg.Role == "tool" && isEmptyToolContent(content) {
+			content = "(tool completed with no output)"
+		}
 		oiMsg := OpenAIMessage{
 			Role:             msg.Role,
-			Content:          msg.Content,
+			Content:          content,
 			ToolCallID:       msg.ToolCallID,
 			ReasoningContent: msg.ReasoningContent,
 		}
@@ -290,6 +295,17 @@ func convertToOpenAIMessages(messages []Message) []OpenAIMessage {
 		result = append(result, oiMsg)
 	}
 	return result
+}
+
+// isEmptyToolContent 判断 tool 消息是否缺少有效内容。
+func isEmptyToolContent(content any) bool {
+	if content == nil {
+		return true
+	}
+	if text, ok := content.(string); ok {
+		return strings.TrimSpace(text) == ""
+	}
+	return false
 }
 
 // convertFromOpenAIToolCalls 将 OpenAI APU 返回工具调用转换为 ToolCall 格式

@@ -1,0 +1,12 @@
+id: coding/go-fix-find-index
+kind: coding
+prompt: 修复 FindIndex，使其返回目标整数首次出现的下标，未找到时返回 -1，并保证 go test ./... 通过。
+repeat: 3
+limits:
+  timeout: 180s
+  maxTurns: 20
+policy:
+  permissionMode: root
+verify:
+  command: ["go", "test", "-tags", "evaltask", "./..."]
+  timeout: 120s

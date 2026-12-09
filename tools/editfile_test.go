@@ -95,6 +95,35 @@ func TestEditFileTool_Call_Success(t *testing.T) {
 	}
 }
 
+// TestEditFileTool_Call_ShorterContentTruncatesFile 验证较短的新内容不会残留旧文件尾部。
+func TestEditFileTool_Call_ShorterContentTruncatesFile(t *testing.T) {
+	workDir := t.TempDir()
+	tool := EditFileTool{}
+	ctx := &ToolContext{WorkPath: workDir}
+
+	testFile := filepath.Join(workDir, "shorten.txt")
+	if err := os.WriteFile(testFile, []byte("first line\nsecond line\nthird line\n"), 0644); err != nil {
+		t.Fatalf("failed to create test file: %v", err)
+	}
+
+	args := map[string]any{
+		"filename": "shorten.txt",
+		"content":  "x\n",
+	}
+	result := tool.Call(args, ctx)
+	if !result.Ok {
+		t.Fatalf("expected success, got error: %s", result.Content)
+	}
+
+	data, err := os.ReadFile(testFile)
+	if err != nil {
+		t.Fatalf("failed to read file after edit: %v", err)
+	}
+	if string(data) != "x\n" {
+		t.Errorf("file content = %q, want %q", string(data), "x\n")
+	}
+}
+
 // TestEditFileTool_Call_FileNotExist 验证文件不存在时的错误。
 func TestEditFileTool_Call_FileNotExist(t *testing.T) {
 	workDir := t.TempDir()

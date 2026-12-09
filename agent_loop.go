@@ -1,11 +1,9 @@
 package main
 
-// 本文件实现 Agent 核心推理循环 agentLoop，以及配套的工具调用过滤、
-// 结果合并、hook 触发等辅助函数。
-
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"zoomClient/clients"
@@ -16,6 +14,7 @@ import (
 	"zoomClient/prompt"
 	"zoomClient/tools"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -82,6 +81,10 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 			ActiveMs:        time.Since(chatStart).Milliseconds(),
 		})
 
+		// 部分 OpenAI 兼容后端可能返回空/重复的 tool_call id。若直接回放，
+		// 下一轮会被 API 判定为 assistant tool_calls 缺少对应 tool message。
+		normalizeToolCallIDs(response.Message.ToolCalls)
+
 		// 将 assistant 的回复添加到 state.messages
 		state.Messages = append(state.Messages, clients.Message{
 			Role:             "assistant",
@@ -103,6 +106,15 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 			// done 事件由 REPL 在同步记忆抽取完成后统一补发（回合真正结束）
 			state.TransitionReason = nil
 			break
+		}
+
+		// 超时/停止信号可能在 LLM 调用期间到达。此处再检查一次，
+		// 避免在已经超时的 attempt 中继续执行新的工具批次。
+		select {
+		case <-stopCh:
+			em.EmitInfo("Generation stopped before tool execution")
+			return
+		default:
 		}
 
 		logs.Info("Model requested tool call", zap.Int("tool count", len(response.Message.ToolCalls)))
@@ -166,6 +178,17 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 			}
 			if preDecisions[i].ExitCode == hook.ExitBlock {
 				em.EmitHookBlocked(tc.Name, preDecisions[i].Message)
+				if toolCtx != nil && toolCtx.OnToolEvent != nil {
+					toolCtx.OnToolEvent(tools.ToolEvent{
+						Type:    "hook_blocked",
+						Tool:    tc.Name,
+						Args:    tc.Arguments,
+						Source:  "hook",
+						Outcome: "blocked",
+						Reason:  preDecisions[i].Message,
+						RuleID:  "pre_tool_hook",
+					})
+				}
 			}
 		}
 
@@ -275,6 +298,20 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 			em.EmitInfo(fmt.Sprintf("reached max turns (%d), stop", cfg.AgentLoop.MaxTurns))
 			break
 		}
+	}
+}
+
+// normalizeToolCallIDs 为缺失或重复的工具调用补齐唯一 ID。
+// assistant 消息和后续 tool 消息共用同一份 ToolCall，因此只需在写回历史前修正一次。
+func normalizeToolCallIDs(calls []tools.ToolCall) {
+	seen := make(map[string]bool, len(calls))
+	for i := range calls {
+		id := strings.TrimSpace(calls[i].ID)
+		if id == "" || seen[id] {
+			id = "call_" + uuid.NewString()
+			calls[i].ID = id
+		}
+		seen[id] = true
 	}
 }
 

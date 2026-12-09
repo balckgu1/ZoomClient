@@ -1,0 +1,12 @@
+id: coding/go-fix-max
+kind: coding
+prompt: 修复 Max 函数，使其稳定返回两个整数中的较大值，并保证 go test ./... 通过。
+repeat: 3
+limits:
+  timeout: 180s
+  maxTurns: 20
+policy:
+  permissionMode: root
+verify:
+  command: ["go", "test", "-tags", "evaltask", "./..."]
+  timeout: 120s

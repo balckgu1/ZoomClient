@@ -75,6 +75,11 @@ func runApp(ctx context.Context, flags cliFlags) {
 	}
 	modelRegistry := model.NewRegistry(configDir + "/models.yaml")
 
+	// 非交互单发模式：-prompt 非空时直接执行后退出，不启动 UI/REPL。
+	if flags.Prompt != "" {
+		os.Exit(runOneshot(ctx, flags, *cfg, modelRegistry))
+	}
+
 	// eval 系列模式不启动 UI/REPL，直接进入 Agent CI 编排。
 	if isEvalMode(flags.OutputMode) {
 		if err := runEvalMode(ctx, flags, cfg, modelRegistry); err != nil {

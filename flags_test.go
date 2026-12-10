@@ -41,6 +41,31 @@ func TestParseFlagsValues(t *testing.T) {
 	}
 }
 
+// TestParseFlagsOneshot 覆盖非交互单发模式的 flag 解析与默认值。
+func TestParseFlagsOneshot(t *testing.T) {
+	f := parseFlagsFrom([]string{"-prompt", "修复 Abs", "-max-turns", "8", "-permission", "deny"})
+	if f.Prompt != "修复 Abs" {
+		t.Fatalf("Prompt = %q, 期望 修复 Abs", f.Prompt)
+	}
+	if f.MaxTurns != 8 {
+		t.Fatalf("MaxTurns = %d, 期望 8", f.MaxTurns)
+	}
+	if f.PermissionMode != "deny" {
+		t.Fatalf("PermissionMode = %q, 期望 deny", f.PermissionMode)
+	}
+}
+
+// TestParseFlagsOneshotDefaults 验证单发模式的默认权限与轮次上限。
+func TestParseFlagsOneshotDefaults(t *testing.T) {
+	f := parseFlagsFrom([]string{"-prompt", "hello"})
+	if f.PermissionMode != "root" {
+		t.Fatalf("默认 PermissionMode = %q, 期望 root", f.PermissionMode)
+	}
+	if f.MaxTurns != 0 {
+		t.Fatalf("默认 MaxTurns = %d, 期望 0（运行时再落到默认 50）", f.MaxTurns)
+	}
+}
+
 // TestParseFlagsEval 覆盖 eval 模式参数与参考模型。
 func TestParseFlagsEval(t *testing.T) {
 	f := parseFlagsFrom([]string{

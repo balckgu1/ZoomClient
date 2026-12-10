@@ -48,6 +48,9 @@ type cliFlags struct {
 	EvalBundleDir    string
 	EvalPromote      bool
 	EvalProgress     string // eval 进度显示：auto/on/off
+	Prompt           string // 非空进入非交互单发模式，执行该 prompt 后退出
+	MaxTurns         int    // 单发模式下 agent loop 最大轮次，0 表示用默认值
+	PermissionMode   string // 单发权限模式，默认 root
 }
 
 // parseFlags 解析 os.Args 中的命令行标志。
@@ -75,6 +78,9 @@ func parseFlagsFrom(args []string) cliFlags {
 	fs.StringVar(&f.EvalBundleDir, "eval-bundle", "", "Agent bundle directory (eval-prepare output / eval-agent input / eval-verify input)")
 	fs.BoolVar(&f.EvalPromote, "eval-promote", false, "Explicitly promote a complete passing run to baseline")
 	fs.StringVar(&f.EvalProgress, "eval-progress", "auto", "Eval progress display: auto | on | off (also writes progress.jsonl in run dir)")
+	fs.StringVar(&f.Prompt, "prompt", "", "Non-interactive one-shot: run this prompt and exit")
+	fs.IntVar(&f.MaxTurns, "max-turns", 0, "Max agent loop turns in one-shot mode (0 = default 50)")
+	fs.StringVar(&f.PermissionMode, "permission", "root", "Permission mode in one-shot: root | ask | deny")
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}

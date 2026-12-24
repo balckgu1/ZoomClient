@@ -1,0 +1,12 @@
+package evalfixture
+
+func Fibonacci(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	a, b := 0, 0
+	for i := 2; i <= n; i++ {
+		a, b = b, a+b
+	}
+	return b
+}

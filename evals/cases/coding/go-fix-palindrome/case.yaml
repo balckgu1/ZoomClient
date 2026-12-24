@@ -1,0 +1,12 @@
+id: coding/go-fix-palindrome
+kind: coding
+prompt: 修复 IsPalindrome，使其在忽略大小写后判断回文字符串，并保证 go test ./... 通过。
+repeat: 3
+limits:
+  timeout: 180s
+  maxTurns: 20
+policy:
+  permissionMode: root
+verify:
+  command: ["go", "test", "-tags", "evaltask", "./..."]
+  timeout: 120s

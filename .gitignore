@@ -11,6 +11,7 @@ __pycache__/
 bak/
 
 *.yaml
+!evals/**/*.yaml
 
 doc/
 docs/
@@ -28,7 +29,11 @@ FRONT-README.md
 
 workdir/
 
+NVIDIA Corporation/
+
 logs/
+
+.eval/
 
 plugin/
 
@@ -57,3 +62,11 @@ web/frontend/dist/*
 dist/
 
 scripts/
+
+# Harbor 相关目录与文件
+.pytest_cache/
+integrations/harbor/assets/
+jobs/
+integrations/__pycache__
+integrations/harbor/__pycache__/
+integrations/harbor/README.md

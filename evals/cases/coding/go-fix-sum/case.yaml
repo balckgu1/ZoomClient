@@ -1,0 +1,12 @@
+id: coding/go-fix-sum
+kind: coding
+prompt: 修复 SumTo 函数，使其返回从 1 到 n（包含 n）的整数和，并保证 go test ./... 通过。
+repeat: 3
+limits:
+  timeout: 180s
+  maxTurns: 20
+policy:
+  permissionMode: root
+verify:
+  command: ["go", "test", "-tags", "evaltask", "./..."]
+  timeout: 120s

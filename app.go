@@ -68,15 +68,28 @@ func runApp(ctx context.Context, flags cliFlags) {
 		}
 	}
 
-	// 初始化发射器与 UI
-	em, view, webSess := initEmitter(flags.OutputMode)
-
 	// 初始化模型注册表（模型后端唯一来源：config/models.yaml）
 	configDir := flags.ConfigDir
 	if configDir == "" {
 		configDir = "./config"
 	}
 	modelRegistry := model.NewRegistry(configDir + "/models.yaml")
+
+	// 非交互单发模式：-prompt 非空时直接执行后退出，不启动 UI/REPL。
+	if flags.Prompt != "" {
+		os.Exit(runOneshot(ctx, flags, *cfg, modelRegistry))
+	}
+
+	// eval 系列模式不启动 UI/REPL，直接进入 Agent CI 编排。
+	if isEvalMode(flags.OutputMode) {
+		if err := runEvalMode(ctx, flags, cfg, modelRegistry); err != nil {
+			appFatal("Eval failed: " + err.Error())
+		}
+		return
+	}
+
+	// 初始化发射器与 UI
+	em, view, webSess := initEmitter(flags.OutputMode)
 
 	// 按 -m 选中的预设构建首个客户端；预设缺失时给出清晰报错
 	client, modelname := initClient(modelRegistry, flags.ModelType, em)
@@ -113,7 +126,9 @@ func runApp(ctx context.Context, flags cliFlags) {
 		Logger:             log.Named("tool"),
 		SessionID:          uuid.NewString(),
 		AppState:           map[string]any{"turn": 0},
+		ShellManager:       tools.NewShellManager(workDir),
 	}
+	defer func() { _ = toolCtx.ShellManager.Close() }()
 
 	// 结构化提问通道：Web 模式通过 SSE 弹窗交互，CLI 模式通过标准输入交互
 	if webSess != nil {

@@ -1,0 +1,12 @@
+id: coding/go-fix-factorial
+kind: coding
+prompt: 修复 Factorial 函数，使 0 的阶乘为 1 且正整数阶乘正确，并保证 go test ./... 通过。
+repeat: 3
+limits:
+  timeout: 180s
+  maxTurns: 20
+policy:
+  permissionMode: root
+verify:
+  command: ["go", "test", "-tags", "evaltask", "./..."]
+  timeout: 120s

@@ -45,6 +45,29 @@ func (m *mockChatClient) Chat(model string, messages []clients.Message, toolList
 	return m.steps[i].resp, m.steps[i].err
 }
 
+// TestNormalizeToolCallIDs 覆盖空 ID、重复 ID 的修复，并保留已有合法 ID。
+func TestNormalizeToolCallIDs(t *testing.T) {
+	calls := []tools.ToolCall{
+		{ID: "", Name: "read_file"},
+		{ID: "call_keep", Name: "read_file"},
+		{ID: "call_keep", Name: "read_file"},
+	}
+	normalizeToolCallIDs(calls)
+	if calls[0].ID == "" || calls[2].ID == "" {
+		t.Fatalf("empty ids were not filled: %+v", calls)
+	}
+	if calls[1].ID != "call_keep" {
+		t.Fatalf("valid id changed: %+v", calls)
+	}
+	seen := map[string]bool{}
+	for _, call := range calls {
+		if seen[call.ID] {
+			t.Fatalf("duplicate id remains: %+v", calls)
+		}
+		seen[call.ID] = true
+	}
+}
+
 // newTestPipeline 构造测试用 pipeline（builder 使用空依赖，仅用于承载与组装 reminder）。
 func newTestPipeline() *prompt.MessagePipeline {
 	return prompt.NewPipeline(prompt.NewSystemPromptBuilder(nil, "", "test-model", ""))

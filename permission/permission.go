@@ -74,11 +74,12 @@ func IsWrite(toolName string) bool {
 // ====================权限管理器类============================
 // Manager 权限管理器
 type Manager struct {
-	mu         sync.RWMutex // mu 保护 mode / DenyRules / AllowRules 的并发读写
-	mode       Mode         // 当前模式
-	DenyRules  []Rule       // 命中即拒绝
-	AllowRules []Rule       // 命中即放行
-	Asker      Asker        // 命中 ask 时如何与用户交互
+	mu                    sync.RWMutex // mu 保护 mode / DenyRules / AllowRules 的并发读写
+	mode                  Mode         // 当前模式
+	DenyRules             []Rule       // 命中即拒绝
+	AllowRules            []Rule       // 命中即放行
+	Asker                 Asker        // 命中 ask 时如何与用户交互
+	disableDangerousCheck bool         // 关闭内置危险命令子串检查（benchmark）
 }
 
 // NewManager 构造一个权限管理器，asker 为 nil 时使用 DenyAsker
@@ -105,6 +106,13 @@ func (m *Manager) SetMode(mode Mode) {
 	default:
 		m.mode = ModeDefault
 	}
+}
+
+// SetDangerousCheck 开关内置危险命令检查；仅显式 benchmark 模式关闭。
+func (m *Manager) SetDangerousCheck(enabled bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.disableDangerousCheck = !enabled
 }
 
 // GetMode 返回当前模式
@@ -148,8 +156,8 @@ func (m *Manager) Check(toolName string, args map[string]any) Decision {
 		}
 	}
 
-	// run_bash tool 安全检查
-	if toolName == "run_bash" {
+	// run_bash tool 安全检查；benchmark 显式关闭后仍保留 deny rules。
+	if toolName == "run_bash" && !m.disableDangerousCheck {
 		cmd, ok := args["command"].(string)
 		if ok {
 			dangerous, reason := isDangerousBash(cmd)

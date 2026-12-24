@@ -33,12 +33,26 @@ import (
 
 // cliFlags 保存解析后的命令行标志。
 type cliFlags struct {
-	ModelType  string
-	OutputMode string
-	ConfigDir  string
-	WebPort    int
-	WorkDir    string
-	NoBrowser  bool // NoBrowser 抑制 web 模式启动时自动打开浏览器（桌面端使用）
+	ModelType        string
+	OutputMode       string
+	ConfigDir        string
+	WebPort          int
+	WorkDir          string
+	NoBrowser        bool   // NoBrowser 抑制 web 模式启动时自动打开浏览器（桌面端使用）
+	ModelsCSV        string // eval 模式模型预设列表；空时回退到 -m
+	ReferenceModel   string // 多模型横评参考模型 ID
+	EvalCasesDir     string
+	EvalRunsDir      string
+	EvalBaselinePath string
+	EvalPricingPath  string
+	EvalBundleDir    string
+	EvalPromote      bool
+	EvalProgress     string        // eval 进度显示：auto/on/off
+	Prompt           string        // 非空进入非交互单发模式，执行该 prompt 后退出
+	MaxTurns         int           // 单发模式下 agent loop 最大轮次，0 表示用默认值
+	PermissionMode   string        // 单发权限模式，默认 root
+	Benchmark        bool          // 单发 benchmark：放开全盘路径与危险命令检查
+	Timeout          time.Duration // 单发执行预算；0 时使用 8h 默认值
 }
 
 // parseFlags 解析 os.Args 中的命令行标志。
@@ -51,12 +65,26 @@ func parseFlagsFrom(args []string) cliFlags {
 	var f cliFlags
 	fs := flag.NewFlagSet(os.Args[0], flag.ExitOnError)
 	fs.StringVar(&f.ModelType, "m", "openai", "Model preset name from config/models.yaml (e.g. openai | ollama | anthropic), default: openai")
-	fs.StringVar(&f.OutputMode, "mode", "cli", "Output mode: cli (terminal) | web (browser UI)")
+	fs.StringVar(&f.OutputMode, "mode", "cli", "Output mode: cli | web | eval | eval-prepare | eval-agent | eval-verify")
 	webAlias := fs.Bool("web", false, "Shorthand for -mode web (deprecated, use -mode web)")
 	fs.StringVar(&f.ConfigDir, "config-dir", "", "Config directory path (default: ./config)")
 	fs.StringVar(&f.WorkDir, "workdir", "", "Project working directory (default: current directory)")
 	fs.IntVar(&f.WebPort, "port", 8080, "Web server port (web mode only)")
 	fs.BoolVar(&f.NoBrowser, "no-browser", false, "Do not open browser on web mode startup")
+	fs.StringVar(&f.ModelsCSV, "models", "", "Eval model preset list, comma separated (default: -m)")
+	fs.StringVar(&f.ReferenceModel, "reference-model", "", "Eval comparison reference model ID (default: first model)")
+	fs.StringVar(&f.EvalCasesDir, "eval-cases", "evals/cases", "Eval case directory")
+	fs.StringVar(&f.EvalRunsDir, "eval-runs", ".eval/runs", "Eval run artifacts directory")
+	fs.StringVar(&f.EvalBaselinePath, "eval-baseline", "evals/baseline.json", "Eval baseline path")
+	fs.StringVar(&f.EvalPricingPath, "eval-pricing", "evals/pricing.yaml", "Eval pricing table path")
+	fs.StringVar(&f.EvalBundleDir, "eval-bundle", "", "Agent bundle directory (eval-prepare output / eval-agent input / eval-verify input)")
+	fs.BoolVar(&f.EvalPromote, "eval-promote", false, "Explicitly promote a complete passing run to baseline")
+	fs.StringVar(&f.EvalProgress, "eval-progress", "auto", "Eval progress display: auto | on | off (also writes progress.jsonl in run dir)")
+	fs.StringVar(&f.Prompt, "prompt", "", "Non-interactive one-shot: run this prompt and exit")
+	fs.IntVar(&f.MaxTurns, "max-turns", 0, "Max agent loop turns in one-shot mode (0 = default 300)")
+	fs.StringVar(&f.PermissionMode, "permission", "root", "Permission mode in one-shot: root | ask | deny")
+	fs.BoolVar(&f.Benchmark, "benchmark", false, "Benchmark mode: full filesystem access, relaxed dangerous-command checks, explicit submit gate")
+	fs.DurationVar(&f.Timeout, "timeout", 0, "One-shot execution budget (default 8h; e.g. 30m, 8h)")
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
@@ -153,6 +181,12 @@ func initTools(cfg *utils.Config, client clients.ChatClient, modelname string,
 	// 日志记录器
 	log := logger.Log
 
+	// 未显式配置时按模型窗口设置压缩阈值，避免 0 导致每轮压缩或阈值过小。
+	cfg.Compact.ContextLimit = compact.ResolveContextLimit(cfg.Compact.ContextLimit, modelname)
+	if cfg.AgentLoop.TodoRoundsThreshold <= 0 {
+		cfg.AgentLoop.TodoRoundsThreshold = 9
+	}
+
 	registry := tools.NewToolRegister()
 
 	// 注册基础工具
@@ -161,6 +195,8 @@ func initTools(cfg *utils.Config, client clients.ChatClient, modelname string,
 	registry.Register(tools.ReadFileTool{})
 	registry.Register(tools.ListDirectory{})
 	registry.Register(tools.RunBashTool{})
+	registry.Register(tools.ProcessOutputTool{})
+	registry.Register(tools.ProcessKillTool{})
 	registry.Register(tools.GlobSearch{})
 	registry.Register(tools.GrepSearch{})
 	registry.Register(tools.WebFetchTool{})

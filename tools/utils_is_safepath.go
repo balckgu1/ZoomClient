@@ -18,7 +18,7 @@ func resolveToolPath(toolCtx *ToolContext, filename string) (string, error) {
 		}
 		target, err := filepath.Abs(filepath.Join(toolCtx.WorkPath, filename))
 		if err != nil {
-			return "", fmt.Errorf("failed to resolve path: %v", err)
+			return "", fmt.Errorf("failed to resolve path: %w", err)
 		}
 		return target, nil
 	}

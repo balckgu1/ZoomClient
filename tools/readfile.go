@@ -1,4 +1,4 @@
-// readfile.go
+// Package tools implements the built-in agent tools.
 //
 // read_file 工具：默认读取完整文件，也支持按行区间和行号读取，
 // 便于大文件调试时只把相关片段放进上下文。

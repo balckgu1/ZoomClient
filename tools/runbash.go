@@ -1,4 +1,4 @@
-// runbash.go
+// Package tools implements the built-in agent tools.
 //
 // run_bash 工具：同步命令、持久 shell、PTY 与后台进程的统一入口。
 // 所有退出路径都保留 stdout/stderr 和 exit code，便于模型根据真实报错迭代。

@@ -83,9 +83,13 @@ func VerifyAgentRun(ctx context.Context, opts VerifyRunOptions) (*RunResult, *Co
 	}
 	result.EndTime = opts.Now().UTC()
 	result.Status = overallStatus(result.Models)
-	comparison, err := BuildComparison(result, opts.Cases)
-	if err != nil {
-		return nil, nil, err
+	var comparison *Comparison
+	if len(result.Models) >= 2 {
+		var compareErr error
+		comparison, compareErr = BuildComparison(result, opts.Cases)
+		if compareErr != nil {
+			return nil, nil, compareErr
+		}
 	}
 	if err := WriteArtifacts(opts.RunDir, result, comparison); err != nil {
 		return nil, nil, err
@@ -95,11 +99,11 @@ func VerifyAgentRun(ctx context.Context, opts VerifyRunOptions) (*RunResult, *Co
 
 // verifyAgentAttempt 只信任宿主机隐藏 verifier 的结果，工作区一律视为不可信输入。
 func verifyAgentAttempt(ctx context.Context, opts VerifyRunOptions, model ModelRef, c Case,
-	caseDir string, attemptNo int) AttemptRecord {
+	caseDir string, attemptNo int) (record AttemptRecord) {
 	attemptDir := filepath.Join(caseDir, fmt.Sprintf("attempt-%d", attemptNo))
 	metricsPath := filepath.Join(attemptDir, "metrics.jsonl")
 	tracePath := filepath.Join(attemptDir, "trace.jsonl")
-	record := AttemptRecord{
+	record = AttemptRecord{
 		Attempt:     attemptNo,
 		Status:      AttemptInfraError,
 		MetricsPath: metricsPath,
@@ -183,13 +187,22 @@ func verifyAgentAttempt(ctx context.Context, opts VerifyRunOptions, model ModelR
 		record.Error = "create verifier workspace: " + err.Error()
 		return record
 	}
-	defer func() { _ = os.RemoveAll(verifyDir) }()
-	if err := copyTree(workspaceDir, verifyDir); err != nil {
-		record.Error = "copy agent workspace: " + err.Error()
+	defer func() {
+		if cleanupErr := os.RemoveAll(verifyDir); cleanupErr != nil {
+			record.Status = AttemptInfraError
+			if record.Error == "" {
+				record.Error = "remove verifier workspace: " + cleanupErr.Error()
+			} else {
+				record.Error += "; remove verifier workspace: " + cleanupErr.Error()
+			}
+		}
+	}()
+	if copyErr := copyTree(workspaceDir, verifyDir); copyErr != nil {
+		record.Error = "copy agent workspace: " + copyErr.Error()
 		return record
 	}
-	if err := copyTree(c.VerifierDir, verifyDir); err != nil {
-		record.Error = "inject hidden verifier: " + err.Error()
+	if verifierCopyErr := copyTree(c.VerifierDir, verifyDir); verifierCopyErr != nil {
+		record.Error = "inject hidden verifier: " + verifierCopyErr.Error()
 		return record
 	}
 	verifyResult, err := verifierFor(c).Verify(ctx, c, verifyDir, trace)

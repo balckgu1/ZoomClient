@@ -1,4 +1,4 @@
-// editfile.go
+// Package tools implements the built-in agent tools.
 //
 // edit_file 工具：兼容整文件覆盖，并支持 old_string/new_string 局部替换。
 // 局部替换默认要求唯一匹配，避免模型误改多个位置。

@@ -58,13 +58,12 @@ func (r *evalAgentRunner) RunAttempt(ctx context.Context, req eval.AttemptReques
 	if err != nil {
 		return eval.RunObservation{}, err
 	}
-	return runEvalAgentAttempt(ctx, r.cfg, req, client, modelName, nil)
+	return runEvalAgentAttempt(ctx, r.cfg, req, client, modelName)
 }
 
 // runEvalAgentAttempt 是可在测试中注入 Fake ChatClient 的真实 Agent Loop 执行入口。
-// extraHooks 允许测试在指标采集之后注册确定性 Hook。
 func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.AttemptRequest,
-	client clients.ChatClient, modelName string, extraHooks func(*hook.Runner)) (eval.RunObservation, error) {
+	client clients.ChatClient, modelName string) (observation eval.RunObservation, retErr error) {
 	if client == nil {
 		return eval.RunObservation{}, errors.New("chat client is nil")
 	}
@@ -82,7 +81,12 @@ func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.Att
 	if err != nil {
 		return eval.RunObservation{}, fmt.Errorf("create trace: %w", err)
 	}
-	defer func() { _ = trace.Close() }()
+	mergeCloseErr := func(operation string, closeErr error) {
+		if closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("%s: %w", operation, closeErr))
+		}
+	}
+	defer func() { mergeCloseErr("close trace", trace.Close()) }()
 	var traceMu sync.Mutex
 	var traceErr error
 	writeTrace := func(event eval.TraceEvent) {
@@ -96,7 +100,7 @@ func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.Att
 	scopeCtx, cancel := context.WithTimeout(ctx, req.Timeout)
 	defer cancel()
 	shellManager := tools.NewShellManager(req.WorkDir)
-	defer func() { _ = shellManager.Close() }()
+	defer func() { mergeCloseErr("close shell manager", shellManager.Close()) }()
 	submission := (*tools.SubmissionState)(nil)
 	if req.Profile != "" {
 		submission = &tools.SubmissionState{}
@@ -203,10 +207,7 @@ func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.Att
 
 	hookRunner, metricsFile := initHookRunner(&cfg)
 	if metricsFile != nil {
-		defer func() { _ = metricsFile.Close() }()
-	}
-	if extraHooks != nil {
-		extraHooks(hookRunner)
+		defer func() { mergeCloseErr("close metrics file", metricsFile.Close()) }()
 	}
 	em := &evalEmitter{}
 	session := &AgentSession{
@@ -261,7 +262,7 @@ func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.Att
 	}
 
 	hookRunner.HookRun(hook.EventSessionEnd, map[string]any{"total_turns": state.TurnCount})
-	observation := eval.RunObservation{Turns: state.TurnCount}
+	observation = eval.RunObservation{Turns: state.TurnCount}
 	switch {
 	case timedOut:
 		observation.StopReason = eval.StopTimeout

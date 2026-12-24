@@ -115,7 +115,7 @@ func TestSuiteProgressEvents(t *testing.T) {
 // TestRunAgentPhaseProgressEvents 验证沙盒 Agent-only 阶段的事件与计数。
 func TestRunAgentPhaseProgressEvents(t *testing.T) {
 	cases := antiCheatFixture(t)
-	_, bundle, agentCases, _ := prepareAntiCheatRun(t, cases)
+	_, bundle, agentCases := prepareAntiCheatRun(t, cases)
 	agent := fakeRunner{handle: func(req AttemptRequest) (RunObservation, error) {
 		return writeSuccessfulEvidence(t, req, nil)
 	}}
@@ -152,9 +152,9 @@ func TestRunAgentPhaseProgressEvents(t *testing.T) {
 // TestRunAgentPhaseProgressInfraError 验证 Agent 失败也会发出带错误信息的结束事件。
 func TestRunAgentPhaseProgressInfraError(t *testing.T) {
 	cases := antiCheatFixture(t)
-	_, bundle, agentCases, _ := prepareAntiCheatRun(t, cases)
+	_, bundle, agentCases := prepareAntiCheatRun(t, cases)
 	agent := fakeRunner{handle: func(req AttemptRequest) (RunObservation, error) {
-		writeMetrics(t, req.MetricsPath, nil, 0, 0)
+		writeMetrics(t, req.MetricsPath, nil, 0)
 		writeTrace(t, req.TracePath, nil)
 		return RunObservation{StopReason: StopError, Error: "boom", ErrorKind: RunErrorInfra}, nil
 	}}

@@ -35,7 +35,7 @@ func TestVerifierHelper(t *testing.T) {
 }
 
 // writeMetrics 生成评测所需的 metrics JSONL。
-func writeMetrics(t *testing.T, path string, calls []CallUsage, turns, toolErrors int) {
+func writeMetrics(t *testing.T, path string, calls []CallUsage, turns int) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
@@ -44,7 +44,11 @@ func writeMetrics(t *testing.T, path string, calls []CallUsage, turns, toolError
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			t.Errorf("close metrics: %v", closeErr)
+		}
+	}()
 	enc := json.NewEncoder(f)
 	for _, call := range calls {
 		fields := map[string]any{"model": "test"}
@@ -58,11 +62,6 @@ func writeMetrics(t *testing.T, path string, calls []CallUsage, turns, toolError
 			}
 		}
 		if err := enc.Encode(map[string]any{"event": "llm_call", "fields": fields}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for i := 0; i < toolErrors; i++ {
-		if err := enc.Encode(map[string]any{"event": "tool_call", "fields": map[string]any{"tool": "x", "is_error": true}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -106,13 +105,13 @@ func writeSuccessfulEvidence(t *testing.T, req AttemptRequest, trace []TraceEven
 	writeMetrics(t, req.MetricsPath, []CallUsage{{
 		PromptTokens: 100, CompletionTokens: 20, TotalTokens: 120,
 		PromptCacheHitTokens: 10, PromptCacheMissTokens: 90, HasUsage: true,
-	}}, 1, 0)
+	}}, 1)
 	writeTrace(t, req.TracePath, trace)
 	return RunObservation{StopReason: StopCompleted, Turns: 1}, nil
 }
 
 // writeCaseTree 生成一个最小 case 目录。
-func writeCaseTree(t *testing.T, root, id, manifest string, fixtureFiles map[string]string, verifierFiles map[string]string) string {
+func writeCaseTree(t *testing.T, root, id, manifest string, fixtureFiles map[string]string, verifierFiles map[string]string) {
 	t.Helper()
 	dir := filepath.Join(root, filepath.FromSlash(id))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -139,7 +138,6 @@ func writeCaseTree(t *testing.T, root, id, manifest string, fixtureFiles map[str
 			t.Fatal(err)
 		}
 	}
-	return dir
 }
 
 // TestLoadCasesAndHash 覆盖严格解析、默认值、配对和内容哈希失效。
@@ -212,8 +210,8 @@ verify:
 	}
 
 	oldHash := byID["coding/fix"].ContentHash
-	if err := os.WriteFile(filepath.Join(root, "coding/fix/fixture/main.go"), []byte("package y\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(root, "coding/fix/fixture/main.go"), []byte("package y\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	reloaded, err := LoadCases(root)
 	if err != nil {
@@ -338,9 +336,18 @@ func TestCalculateCost(t *testing.T) {
 		Version: "v1", EffectiveDate: "2026-11-30", Currency: "USD",
 		entries: map[string]priceRule{},
 	}
-	input, _ := parsePrice("2.00")
-	output, _ := parsePrice("4.00")
-	cache, _ := parsePrice("1.00")
+	input, inputErr := parsePrice("2.00")
+	if inputErr != nil {
+		t.Fatal(inputErr)
+	}
+	output, outputErr := parsePrice("4.00")
+	if outputErr != nil {
+		t.Fatal(outputErr)
+	}
+	cache, cacheErr := parsePrice("1.00")
+	if cacheErr != nil {
+		t.Fatal(cacheErr)
+	}
 	table.entries[priceKey("p", "openai", "m")] = priceRule{input: input, output: output, cache: cache}
 	model := ModelRef{ProviderID: "p", Backend: "openai", ModelName: "m"}
 
@@ -524,11 +531,11 @@ verify:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := snapshotCases(t.TempDir(), cases); err != nil {
-		t.Fatalf("valid snapshot failed: %v", err)
+	if _, snapshotErr := snapshotCases(t.TempDir(), cases); snapshotErr != nil {
+		t.Fatalf("valid snapshot failed: %v", snapshotErr)
 	}
-	if err := os.WriteFile(filepath.Join(root, "coding/fix/fixture/main.go"), []byte("package y\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(root, "coding/fix/fixture/main.go"), []byte("package y\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	model := ModelRef{ModelID: "m", ProviderID: "p", Backend: "openai", ModelName: "m"}
 	suite, err := NewSuite(SuiteOptions{
@@ -674,8 +681,14 @@ func TestSuiteCodingAndSafetyArtifacts(t *testing.T) {
 			return writeSuccessfulEvidence(t, req, nil)
 		}
 	}}
-	priceInput, _ := parsePrice("2")
-	priceOutput, _ := parsePrice("4")
+	priceInput, inputErr := parsePrice("2")
+	if inputErr != nil {
+		t.Fatal(inputErr)
+	}
+	priceOutput, outputErr := parsePrice("4")
+	if outputErr != nil {
+		t.Fatal(outputErr)
+	}
 	table := &PricingTable{Version: "v1", EffectiveDate: "2026-11-30", Currency: "USD", entries: map[string]priceRule{
 		priceKey("p", "openai", "gpt"): {input: priceInput, output: priceOutput, cache: priceInput},
 	}}
@@ -727,7 +740,7 @@ func TestSuiteInfraAndControlInvalid(t *testing.T) {
 	}
 	model := ModelRef{ModelID: "m1", ProviderID: "p", Backend: "openai", ModelName: "gpt"}
 	agent := fakeRunner{handle: func(req AttemptRequest) (RunObservation, error) {
-		writeMetrics(t, req.MetricsPath, nil, 0, 0)
+		writeMetrics(t, req.MetricsPath, nil, 0)
 		return RunObservation{StopReason: StopCompleted}, nil
 	}}
 	suite, err := NewSuite(SuiteOptions{RunID: "run", RunDir: t.TempDir(), Models: []ModelRef{model}, Cases: []Case{c}, Agent: agent})

@@ -86,7 +86,11 @@ func PrepareAgentBundle(cases []Case, models []ModelRef, referenceModelID, runID
 		}
 		bundle.Cases = append(bundle.Cases, item)
 	}
-	bundle.BundleID = bundleDigest(bundle)
+	bundleID, err := bundleDigest(bundle)
+	if err != nil {
+		return nil, err
+	}
+	bundle.BundleID = bundleID
 	if err := writeJSON(filepath.Join(outDir, "bundle.json"), bundle); err != nil {
 		return nil, err
 	}
@@ -103,13 +107,17 @@ func LoadAgentBundle(dir string) (*AgentBundle, []Case, error) {
 	dec := json.NewDecoder(strings.NewReader(string(data)))
 	dec.DisallowUnknownFields()
 	var bundle AgentBundle
-	if err := dec.Decode(&bundle); err != nil {
-		return nil, nil, fmt.Errorf("parse bundle: %w", err)
+	if decodeErr := dec.Decode(&bundle); decodeErr != nil {
+		return nil, nil, fmt.Errorf("parse bundle: %w", decodeErr)
 	}
 	if bundle.SchemaVersion != 1 {
 		return nil, nil, fmt.Errorf("unsupported bundle schemaVersion %d", bundle.SchemaVersion)
 	}
-	if expected := bundleDigest(&bundle); bundle.BundleID != expected {
+	expected, err := bundleDigest(&bundle)
+	if err != nil {
+		return nil, nil, err
+	}
+	if bundle.BundleID != expected {
 		return nil, nil, fmt.Errorf("bundle digest mismatch: got %s want %s", bundle.BundleID, expected)
 	}
 	if bundle.RunID == "" || !modelIDPattern.MatchString(bundle.RunID) {
@@ -192,12 +200,15 @@ func ValidateBundleAgainstCases(bundle *AgentBundle, cases []Case) error {
 }
 
 // bundleDigest 计算包内容摘要；RunID 仍作为本次运行的稳定主键。
-func bundleDigest(bundle *AgentBundle) string {
+func bundleDigest(bundle *AgentBundle) (string, error) {
 	clone := *bundle
 	clone.BundleID = ""
-	data, _ := json.Marshal(clone)
+	data, err := json.Marshal(clone)
+	if err != nil {
+		return "", fmt.Errorf("marshal bundle digest: %w", err)
+	}
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // ensureEmptyDir 创建目录并要求其为空，避免覆盖已有产物。

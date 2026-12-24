@@ -128,7 +128,11 @@ func runApp(ctx context.Context, flags cliFlags) {
 		AppState:           map[string]any{"turn": 0},
 		ShellManager:       tools.NewShellManager(workDir),
 	}
-	defer func() { _ = toolCtx.ShellManager.Close() }()
+	defer func() {
+		if closeErr := toolCtx.ShellManager.Close(); closeErr != nil {
+			log.Warn("Close shell manager failed", zap.Error(closeErr))
+		}
+	}()
 
 	// 结构化提问通道：Web 模式通过 SSE 弹窗交互，CLI 模式通过标准输入交互
 	if webSess != nil {

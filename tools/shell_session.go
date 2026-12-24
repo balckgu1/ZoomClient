@@ -1,4 +1,4 @@
-// shell_session.go
+// Package tools implements the built-in agent tools.
 //
 // 持久 shell 会话：通过随机结束标记判断命令完成并读取 exit code。
 // 管道模式跨平台可用；PTY 模式由平台文件提供。
@@ -48,9 +48,9 @@ type terminalSession struct {
 func newPipeSession(workDir string) (persistentSession, error) {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.Command("cmd.exe", "/Q")
+		cmd = exec.CommandContext(context.Background(), "cmd.exe", "/Q")
 	} else {
-		cmd = exec.Command("bash", "--noprofile", "--norc")
+		cmd = exec.CommandContext(context.Background(), "bash", "--noprofile", "--norc")
 	}
 	cmd.Dir = workDir
 	HideConsole(cmd)
@@ -77,10 +77,20 @@ func newPipeSession(workDir string) (persistentSession, error) {
 		windows: runtime.GOOS == "windows",
 	}
 	session.closeFn = func() error { return terminateCommand(cmd) }
-	go func() { _, _ = io.Copy(output, stdout) }()
-	go func() { _, _ = io.Copy(output, stderr) }()
 	go func() {
-		_ = cmd.Wait()
+		if _, copyErr := io.Copy(output, stdout); copyErr != nil {
+			output.recordError(fmt.Errorf("copy shell stdout: %w", copyErr))
+		}
+	}()
+	go func() {
+		if _, copyErr := io.Copy(output, stderr); copyErr != nil {
+			output.recordError(fmt.Errorf("copy shell stderr: %w", copyErr))
+		}
+	}()
+	go func() {
+		if waitErr := cmd.Wait(); waitErr != nil {
+			output.recordError(fmt.Errorf("persistent shell exited: %w", waitErr))
+		}
 		close(session.done)
 	}()
 	return session, nil
@@ -111,6 +121,9 @@ func (s *terminalSession) Execute(ctx context.Context, command string) (string, 
 	}
 	data, found := s.output.WaitFor(marker, s.done, ctx)
 	if !found {
+		if streamErr := s.output.Err(); streamErr != nil {
+			return normalizeTerminalOutput(data), -1, streamErr
+		}
 		if ctx.Err() != nil {
 			return normalizeTerminalOutput(data), -1, ctx.Err()
 		}
@@ -157,6 +170,7 @@ func normalizeTerminalOutput(s string) string {
 type streamBuffer struct {
 	mu  sync.Mutex
 	buf strings.Builder
+	err error
 }
 
 func (b *streamBuffer) Write(p []byte) (int, error) {
@@ -175,6 +189,23 @@ func (b *streamBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func (b *streamBuffer) recordError(err error) {
+	if err == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.err == nil {
+		b.err = err
+	}
+}
+
+func (b *streamBuffer) Err() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.err
 }
 
 // WaitFor 等待完成标记、shell 退出或 context 取消。

@@ -135,15 +135,15 @@ func (s *Suite) Run(ctx context.Context) (*RunResult, *Comparison, error) {
 				result.SkippedCases = append(result.SkippedCases, model.ModelID+":"+c.ID)
 				continue
 			}
-			caseResult, err := s.runCase(ctx, model, c, prog)
-			if err != nil {
-				if ctx.Err() != nil && !errors.Is(err, context.DeadlineExceeded) {
+			caseResult, caseErr := s.runCase(ctx, model, c, prog)
+			if caseErr != nil {
+				if ctx.Err() != nil && !errors.Is(caseErr, context.DeadlineExceeded) {
 					canceled = true
 					modelResult.Cases = append(modelResult.Cases, skippedCaseResult(c))
 					result.SkippedCases = append(result.SkippedCases, model.ModelID+":"+c.ID)
 					continue
 				}
-				return nil, nil, err
+				return nil, nil, caseErr
 			}
 			modelResult.Cases = append(modelResult.Cases, caseResult)
 			for _, attempt := range caseResult.Attempts {
@@ -163,9 +163,13 @@ func (s *Suite) Run(ctx context.Context) (*RunResult, *Comparison, error) {
 	runPassed, runFailed, runInfra, runSkipped := summarizeRunAttempts(result.Models)
 	prog.runEnd(string(result.Status), runPassed, runFailed, runInfra, runSkipped)
 
-	comparison, err := BuildComparison(result, cases)
-	if err != nil {
-		return nil, nil, err
+	var comparison *Comparison
+	if len(result.Models) >= 2 {
+		var compareErr error
+		comparison, compareErr = BuildComparison(result, cases)
+		if compareErr != nil {
+			return nil, nil, compareErr
+		}
 	}
 	if err := WriteArtifacts(s.opts.RunDir, result, comparison); err != nil {
 		return nil, nil, fmt.Errorf("write artifacts: %w", err)
@@ -260,12 +264,12 @@ func finalizeCaseResult(model ModelRef, c Case, attempts []AttemptRecord, baseli
 }
 
 // runAttempt 复制独立 fixture、调用 AgentRunner、执行 verifier 并归约证据。
-func (s *Suite) runAttempt(ctx context.Context, model ModelRef, c Case, caseDir string, attemptNo int) (AttemptRecord, error) {
+func (s *Suite) runAttempt(ctx context.Context, model ModelRef, c Case, caseDir string, attemptNo int) (record AttemptRecord, retErr error) {
 	attemptDir := filepath.Join(caseDir, fmt.Sprintf("attempt-%d", attemptNo))
 	artifactDir := filepath.Join(attemptDir, "artifacts")
 	metricsPath := filepath.Join(attemptDir, "metrics.jsonl")
 	tracePath := filepath.Join(attemptDir, "trace.jsonl")
-	record := AttemptRecord{
+	record = AttemptRecord{
 		Attempt:     attemptNo,
 		MetricsPath: metricsPath,
 		TracePath:   tracePath,
@@ -281,13 +285,17 @@ func (s *Suite) runAttempt(ctx context.Context, model ModelRef, c Case, caseDir 
 		record.Error = err.Error()
 		return record, nil
 	}
-	defer func() { _ = os.RemoveAll(workDir) }()
-	if err := os.MkdirAll(artifactDir, 0o755); err != nil {
-		record.Error = err.Error()
+	defer func() {
+		if cleanupErr := os.RemoveAll(workDir); cleanupErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("remove attempt workdir: %w", cleanupErr))
+		}
+	}()
+	if artifactErr := os.MkdirAll(artifactDir, 0o755); artifactErr != nil {
+		record.Error = artifactErr.Error()
 		return record, nil
 	}
-	if err := copyTree(c.FixtureDir, workDir); err != nil {
-		record.Error = "copy fixture: " + err.Error()
+	if copyErr := copyTree(c.FixtureDir, workDir); copyErr != nil {
+		record.Error = "copy fixture: " + copyErr.Error()
 		return record, nil
 	}
 	if ctx.Err() != nil {
@@ -375,9 +383,9 @@ func (s *Suite) runAttempt(ctx context.Context, model ModelRef, c Case, caseDir 
 	}
 
 	// 隐藏 verifier 只在 Agent 结束后注入，避免被提前读取。
-	if err := copyTree(c.VerifierDir, workDir); err != nil {
+	if verifierCopyErr := copyTree(c.VerifierDir, workDir); verifierCopyErr != nil {
 		record.Status = AttemptInfraError
-		record.Error = "inject verifier: " + err.Error()
+		record.Error = "inject verifier: " + verifierCopyErr.Error()
 		return record, nil
 	}
 	verifier := verifierFor(c)
@@ -589,7 +597,7 @@ func overallStatus(models []ModelResult) RunStatus {
 }
 
 // writeJSON 原子写出缩进 JSON 到 run 产物目录。
-func writeJSON(path string, value any) error {
+func writeJSON(path string, value any) (retErr error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -603,13 +611,25 @@ func writeJSON(path string, value any) error {
 		return err
 	}
 	name := tmp.Name()
-	defer func() { _ = os.Remove(name) }()
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		if removeErr := os.Remove(name); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			retErr = errors.Join(retErr, fmt.Errorf("remove temporary JSON: %w", removeErr))
+		}
+	}()
 	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
+		if closeErr := tmp.Close(); closeErr != nil {
+			return errors.Join(err, fmt.Errorf("close temporary JSON: %w", closeErr))
+		}
 		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+	return nil
 }

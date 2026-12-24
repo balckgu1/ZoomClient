@@ -1,4 +1,4 @@
-// process_tools.go
+// Package tools implements the built-in agent tools.
 //
 // 后台进程查询与终止工具，配合 run_bash(background=true) 使用。
 package tools

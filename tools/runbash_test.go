@@ -156,11 +156,13 @@ func TestRunBashTool_Call_PerCommandTimeout(t *testing.T) {
 // TestRunBashTool_PersistentSession 验证 session_id 保留环境变量。
 func TestRunBashTool_PersistentSession(t *testing.T) {
 	ctx := newTestContext(t.TempDir())
-	defer func() {
+	t.Cleanup(func() {
 		if ctx.ShellManager != nil {
-			_ = ctx.ShellManager.Close()
+			if err := ctx.ShellManager.Close(); err != nil {
+				t.Errorf("close shell manager: %v", err)
+			}
 		}
-	}()
+	})
 	ctx.DefaultBashTimeout = 10 * time.Second
 	tool := RunBashTool{}
 	setCommand := "export ZOOMCLIENT_SESSION_TEST=persisted"
@@ -182,11 +184,13 @@ func TestRunBashTool_PersistentSession(t *testing.T) {
 // TestRunBashTool_BackgroundProcess 验证后台进程查询。
 func TestRunBashTool_BackgroundProcess(t *testing.T) {
 	ctx := newTestContext(t.TempDir())
-	defer func() {
+	t.Cleanup(func() {
 		if ctx.ShellManager != nil {
-			_ = ctx.ShellManager.Close()
+			if err := ctx.ShellManager.Close(); err != nil {
+				t.Errorf("close shell manager: %v", err)
+			}
 		}
-	}()
+	})
 	tool := RunBashTool{}
 	started := tool.Call(map[string]any{"command": "echo background-ok", "background": true}, ctx)
 	if !started.Ok {
@@ -207,11 +211,13 @@ func TestRunBashTool_BackgroundKill(t *testing.T) {
 		command = "ping -n 11 127.0.0.1 >nul"
 	}
 	ctx := newTestContext(t.TempDir())
-	defer func() {
+	t.Cleanup(func() {
 		if ctx.ShellManager != nil {
-			_ = ctx.ShellManager.Close()
+			if err := ctx.ShellManager.Close(); err != nil {
+				t.Errorf("close shell manager: %v", err)
+			}
 		}
-	}()
+	})
 	started := (RunBashTool{}).Call(map[string]any{"command": command, "background": true}, ctx)
 	if !started.Ok {
 		t.Fatalf("background start failed: %s", started.Content)

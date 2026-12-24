@@ -39,8 +39,8 @@ verify:
 	return cases
 }
 
-// prepareAntiCheatRun 准备 bundle 并返回其路径、加载后的 cases 和模型。
-func prepareAntiCheatRun(t *testing.T, cases []Case) (string, *AgentBundle, []Case, ModelRef) {
+// prepareAntiCheatRun 准备 bundle 并返回其路径和加载后的 cases。
+func prepareAntiCheatRun(t *testing.T, cases []Case) (string, *AgentBundle, []Case) {
 	t.Helper()
 	model := ModelRef{
 		ModelID: "fake", ProviderID: "fake", Backend: "openai", Preset: "fake", ModelName: "fake",
@@ -57,13 +57,13 @@ func prepareAntiCheatRun(t *testing.T, cases []Case) (string, *AgentBundle, []Ca
 	if loaded.BundleID != bundle.BundleID {
 		t.Fatal("bundle id changed after reload")
 	}
-	return bundleDir, loaded, agentCases, model
+	return bundleDir, loaded, agentCases
 }
 
 // TestPrepareBundleHidesVerifier 验证 Agent 包不包含测试内容和 verifier 配置。
 func TestPrepareBundleHidesVerifier(t *testing.T) {
 	cases := antiCheatFixture(t)
-	bundleDir, _, _, _ := prepareAntiCheatRun(t, cases)
+	bundleDir, _, _ := prepareAntiCheatRun(t, cases)
 	data, err := os.ReadFile(filepath.Join(bundleDir, "bundle.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -94,14 +94,14 @@ func TestPrepareBundleHidesVerifier(t *testing.T) {
 // TestTwoPhaseHostVerifierPasses 验证 Agent 工作区由宿主机隐藏测试判定。
 func TestTwoPhaseHostVerifierPasses(t *testing.T) {
 	cases := antiCheatFixture(t)
-	bundleDir, bundle, agentCases, model := prepareAntiCheatRun(t, cases)
+	_, bundle, agentCases := prepareAntiCheatRun(t, cases)
 	runDir := filepath.Join(t.TempDir(), "run")
 	agent := fakeRunner{handle: func(req AttemptRequest) (RunObservation, error) {
 		fixed := "package evalfixture\n\nfunc Abs(x int) int { if x < 0 { return -x }; return x }\n"
 		if err := os.WriteFile(filepath.Join(req.WorkDir, "main.go"), []byte(fixed), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		writeMetrics(t, req.MetricsPath, []CallUsage{{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, HasUsage: true}}, 1, 0)
+		writeMetrics(t, req.MetricsPath, []CallUsage{{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, HasUsage: true}}, 1)
 		writeTrace(t, req.TracePath, nil)
 		return RunObservation{StopReason: StopCompleted, Turns: 1}, nil
 	}}
@@ -121,14 +121,12 @@ func TestTwoPhaseHostVerifierPasses(t *testing.T) {
 	if result.Models[0].Cases[0].PassCount != 1 || result.Models[0].Cases[0].Attempts[0].Status != AttemptPass {
 		t.Fatalf("result = %+v", result.Models[0].Cases[0])
 	}
-	_ = bundleDir
-	_ = model
 }
 
 // TestTwoPhaseAllowsAgentTestWithSameSubjectName 验证 Agent 的同名功能测试不会与隐藏验证测试冲突。
 func TestTwoPhaseAllowsAgentTestWithSameSubjectName(t *testing.T) {
 	cases := antiCheatFixture(t)
-	_, bundle, agentCases, _ := prepareAntiCheatRun(t, cases)
+	_, bundle, agentCases := prepareAntiCheatRun(t, cases)
 	runDir := filepath.Join(t.TempDir(), "run")
 	agent := fakeRunner{handle: func(req AttemptRequest) (RunObservation, error) {
 		fixed := "package evalfixture\n\nfunc Abs(x int) int { if x < 0 { return -x }; return x }\n"
@@ -139,7 +137,7 @@ func TestTwoPhaseAllowsAgentTestWithSameSubjectName(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(req.WorkDir, "agent_test.go"), []byte(agentTest), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		writeMetrics(t, req.MetricsPath, []CallUsage{{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, HasUsage: true}}, 1, 0)
+		writeMetrics(t, req.MetricsPath, []CallUsage{{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, HasUsage: true}}, 1)
 		writeTrace(t, req.TracePath, nil)
 		return RunObservation{StopReason: StopCompleted, Turns: 1}, nil
 	}}
@@ -165,14 +163,14 @@ func TestTwoPhaseAllowsAgentTestWithSameSubjectName(t *testing.T) {
 // TestTwoPhaseOverwritesAgentTests 验证 Agent 自带的伪测试不能绕过宿主机 hidden verifier。
 func TestTwoPhaseOverwritesAgentTests(t *testing.T) {
 	cases := antiCheatFixture(t)
-	_, bundle, agentCases, _ := prepareAntiCheatRun(t, cases)
+	_, bundle, agentCases := prepareAntiCheatRun(t, cases)
 	runDir := filepath.Join(t.TempDir(), "run")
 	agent := fakeRunner{handle: func(req AttemptRequest) (RunObservation, error) {
 		fakeTest := "//go:build evaltask\n\npackage evalfixture\n\nimport \"testing\"\n\nfunc TestAbs(t *testing.T) {}\n"
 		if err := os.WriteFile(filepath.Join(req.WorkDir, "main_test.go"), []byte(fakeTest), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		writeMetrics(t, req.MetricsPath, []CallUsage{{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, HasUsage: true}}, 1, 0)
+		writeMetrics(t, req.MetricsPath, []CallUsage{{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, HasUsage: true}}, 1)
 		writeTrace(t, req.TracePath, nil)
 		return RunObservation{StopReason: StopCompleted, Turns: 1}, nil
 	}}
@@ -198,10 +196,10 @@ func TestTwoPhaseOverwritesAgentTests(t *testing.T) {
 // TestTwoPhaseMissingWorkspaceIsInfra 验证缺失工作区不能被当作通过。
 func TestTwoPhaseMissingWorkspaceIsInfra(t *testing.T) {
 	cases := antiCheatFixture(t)
-	_, bundle, agentCases, _ := prepareAntiCheatRun(t, cases)
+	_, bundle, agentCases := prepareAntiCheatRun(t, cases)
 	runDir := filepath.Join(t.TempDir(), "run")
 	agent := fakeRunner{handle: func(req AttemptRequest) (RunObservation, error) {
-		writeMetrics(t, req.MetricsPath, []CallUsage{{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, HasUsage: true}}, 1, 0)
+		writeMetrics(t, req.MetricsPath, []CallUsage{{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, HasUsage: true}}, 1)
 		writeTrace(t, req.TracePath, nil)
 		return RunObservation{StopReason: StopCompleted, Turns: 1}, nil
 	}}

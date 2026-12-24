@@ -102,7 +102,7 @@ func runOneshot(ctx context.Context, flags cliFlags, cfg utils.Config, registry 
 // 与 newEvalAgentRunner 的区别在于直接注入 client，无需再走 registry。
 func runEvalAgentAttemptWithClient(ctx context.Context, cfg utils.Config,
 	req eval.AttemptRequest, client clients.ChatClient, modelName string) eval.RunObservation {
-	obs, err := runEvalAgentAttempt(ctx, cfg, req, client, modelName, nil)
+	obs, err := runEvalAgentAttempt(ctx, cfg, req, client, modelName)
 	if err != nil {
 		return eval.RunObservation{
 			StopReason: eval.StopError,

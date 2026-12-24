@@ -1,4 +1,4 @@
-// model_context.go
+// Package compact estimates model context windows and detects overflow errors.
 //
 // 模型上下文窗口估算与 overflow 错误识别。
 // CompactConfig.ContextLimit 使用字节估算，与现有 EstimateSize 口径一致。

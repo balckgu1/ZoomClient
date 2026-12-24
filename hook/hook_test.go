@@ -486,3 +486,15 @@ func TestOnLLMErrorRetry_MissingPayload(t *testing.T) {
 		t.Errorf("expected ExitContinue when payload missing, got %d", result.ExitCode)
 	}
 }
+
+// TestPreToolBlockDangerous_BenchmarkDisabled 验证 benchmark 标记跳过子串过滤。
+func TestPreToolBlockDangerous_BenchmarkDisabled(t *testing.T) {
+	result := PreToolBlockDangerous(map[string]any{
+		"tool_name":                "run_bash",
+		"input":                    map[string]any{"command": "sudo rm -rf /tmp/x"},
+		"dangerous_check_disabled": true,
+	})
+	if result.ExitCode != ExitContinue {
+		t.Fatalf("expected bypass in benchmark, got exit=%d", result.ExitCode)
+	}
+}

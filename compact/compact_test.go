@@ -427,6 +427,19 @@ func TestCompactHistory_ClientError_FallbackToOriginal(t *testing.T) {
 	}
 }
 
+// TestCompactHistory_OverflowSummaryFallsBack 摘要请求本身超限时使用确定性摘要。
+func TestCompactHistory_OverflowSummaryFallsBack(t *testing.T) {
+	stub := &stubChatClient{returnErr: fmt.Errorf("maximum context length exceeded")}
+	m := newTestManager(t, defaultTestConfig(), stub)
+	got, err := m.CompactHistory([]clients.Message{{Role: "user", Content: "hi"}})
+	if err != nil {
+		t.Fatalf("overflow should fall back, got %v", err)
+	}
+	if len(got) != 1 || !strings.Contains(fmt.Sprint(got[0].Content), "compacted") {
+		t.Fatalf("unexpected fallback summary: %+v", got)
+	}
+}
+
 // TestCompactHistory_ConsumesManualFlag 执行一次压缩后，手动标记应被消费
 func TestCompactHistory_ConsumesManualFlag(t *testing.T) {
 	stub := &stubChatClient{summaryContent: "ok"}

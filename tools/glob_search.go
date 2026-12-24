@@ -49,7 +49,7 @@ func (g GlobSearch) Call(args map[string]any, toolCtx *ToolContext) ToolResult {
 	}
 	baseDir := toolCtx.WorkPath
 	if pathArg, ok := args["path"].(string); ok && pathArg != "" {
-		resolved, err := isSafePath(toolCtx.WorkPath, pathArg)
+		resolved, err := resolveToolPath(toolCtx, pathArg)
 		if err != nil {
 			return ToolResult{Ok: false, Content: fmt.Sprintf("Error: %v", err), IsError: true}
 		}

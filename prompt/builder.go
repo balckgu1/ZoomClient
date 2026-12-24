@@ -11,6 +11,7 @@ type SystemPromptBuilder struct {
 	memoryDir     string
 	model         string
 	workDir       string
+	profile       string
 }
 
 // NewSystemPromptBuilder 构造 Builder，通过构造函数注入所有外部依赖。
@@ -46,6 +47,17 @@ func (b *SystemPromptBuilder) Build() string {
 		}
 	}
 	return strings.Join(nonEmpty, "\n\n")
+}
+
+// Profile 标识系统提示词的使用场景。
+const (
+	ProfileHeadless  = "headless"
+	ProfileBenchmark = "benchmark"
+)
+
+// SetProfile 设置提示词 profile；空字符串保持默认交互式行为。
+func (b *SystemPromptBuilder) SetProfile(profile string) {
+	b.profile = profile
 }
 
 // UpdateModel 热更新 Builder 使用的模型名

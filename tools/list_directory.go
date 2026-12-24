@@ -39,7 +39,7 @@ func (l ListDirectory) Call(args map[string]any, toolCtx *ToolContext) ToolResul
 
 	baseDir := toolCtx.WorkPath
 	if dirArg != "" {
-		resolved, err := isSafePath(toolCtx.WorkPath, dirArg)
+		resolved, err := resolveToolPath(toolCtx, dirArg)
 		if err != nil {
 			return ToolResult{Ok: false, Content: fmt.Sprintf("Error: %v", err), IsError: true}
 		}

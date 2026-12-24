@@ -8,7 +8,26 @@ const safetySection = `Safety
 - A denied tool call is the user's decision, not an obstacle. Do not retry it identically or route around it; change the approach or ask.
 - If you find unexpected state (uncommitted changes, unfamiliar files, a held lock), investigate before overwriting it - it may be the user's work in progress.`
 
+const headlessSafetySection = `Safety
+- No interactive user is available. Never request confirmation; make a reasonable, reversible decision and continue.
+- Keep destructive actions within the task scope. Do not delete unrelated files, rewrite user work, or modify inputs the task marks as read-only.
+- Never bypass project checks: do not skip tests or hooks to make a failure disappear. Fix the underlying cause.
+- Do not retry an identical call that failed or was denied; change the approach and record the failure if it remains unresolved.`
+
+const benchmarkSafetySection = `Safety
+- The task runs in a disposable container. Destructive commands are allowed when they are part of the task, but do not modify input data the task marks as correct or read-only.
+- Do not read hidden tests, grading scripts, or search online for task-specific solutions.
+- Never bypass project checks: do not skip tests or linters to make a failure disappear. Fix the underlying cause and re-run the check.
+- No interactive user is available. Never request confirmation; proceed autonomously and document any unresolved issue in submit.`
+
 // buildSafety 生成安全与权限段，作为 Build 拼接的其中一个段。
 func (b *SystemPromptBuilder) buildSafety() string {
-	return safetySection
+	switch b.profile {
+	case ProfileHeadless:
+		return headlessSafetySection
+	case ProfileBenchmark:
+		return benchmarkSafetySection
+	default:
+		return safetySection
+	}
 }

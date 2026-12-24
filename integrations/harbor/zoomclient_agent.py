@@ -73,7 +73,8 @@ def _render_config_yaml(work_dir: str) -> str:
     """
     return (
         "agentloop:\n"
-        "  maxTurns: 50\n"
+        "  maxTurns: 300\n"
+        "  todoRoundsThreshold: 9\n"
         "  maxTools: 5\n"
         "  maxLLMRetries: 3\n"
         "tools:\n"
@@ -94,7 +95,6 @@ def _render_config_yaml(work_dir: str) -> str:
         "  persistThreshold: 65536\n"
         "  previewBytes: 4096\n"
         "  keepRecentToolResults: 10\n"
-        "  contextLimit: 1048576\n"
         f"  persistDir: {work_dir}/.task_outputs/tool-results\n"
     )
 
@@ -142,12 +142,19 @@ class ZoomClientAgent(BaseInstalledAgent):
         environment: BaseEnvironment,
         context: AgentContext,
     ) -> None:
-        command = (
-            f"{_BINARY_DEST} "
-            f"-prompt {shlex.quote(instruction)} "
-            "-m zoomclient "
-            f"-config-dir {_CONFIG_DIR} "
-            f"-workdir {_WORK_DIR} "
-            "-permission root"
-        )
-        await self.exec_as_agent(environment, command=command)
+        await self.exec_as_agent(environment, command=_build_command(instruction))
+
+
+def _build_command(instruction: str) -> str:
+    """构造 benchmark 单发命令；预算与 Harbor 的 8h agent timeout 对齐。"""
+    return (
+        f"{_BINARY_DEST} "
+        f"-prompt {shlex.quote(instruction)} "
+        "-m zoomclient "
+        f"-config-dir {_CONFIG_DIR} "
+        f"-workdir {_WORK_DIR} "
+        "-permission root "
+        "-benchmark "
+        "-timeout 8h "
+        "-max-turns 300"
+    )

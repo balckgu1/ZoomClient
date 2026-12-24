@@ -90,6 +90,7 @@ type AttemptRequest struct {
 	MaxTurns       int
 	Timeout        time.Duration
 	PermissionMode string
+	Profile        string // 空=默认；headless/benchmark 启用无头策略
 }
 
 // AgentRunner 由 main 包实现；eval 包不感知模型协议和 AgentSession 内部结构。

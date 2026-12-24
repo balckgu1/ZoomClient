@@ -3,6 +3,7 @@ package tools
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -259,5 +260,70 @@ func TestReadFileTool_ViaRegistry(t *testing.T) {
 	}
 	if result.Content != "via registry" {
 		t.Errorf("content = %q, want %q", result.Content, "via registry")
+	}
+}
+
+// TestReadFileTool_OffsetLimit 验证按行区间读取。
+func TestReadFileTool_OffsetLimit(t *testing.T) {
+	workDir := t.TempDir()
+	target := filepath.Join(workDir, "lines.txt")
+	if err := os.WriteFile(target, []byte("one\ntwo\nthree\nfour\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := (ReadFileTool{}).Call(map[string]any{
+		"filename": "lines.txt", "offset": 2, "limit": 2,
+	}, &ToolContext{WorkPath: workDir})
+	if !result.Ok {
+		t.Fatalf("read failed: %s", result.Content)
+	}
+	if result.Content != "two\nthree" {
+		t.Fatalf("content = %q", result.Content)
+	}
+}
+
+// TestReadFileTool_LineNumbers 验证行号基于原始文件而不是切片位置。
+func TestReadFileTool_LineNumbers(t *testing.T) {
+	workDir := t.TempDir()
+	target := filepath.Join(workDir, "numbered.txt")
+	if err := os.WriteFile(target, []byte("alpha\nbeta\ngamma\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := (ReadFileTool{}).Call(map[string]any{
+		"filename": "numbered.txt", "offset": 2, "limit": 2, "line_numbers": true,
+	}, &ToolContext{WorkPath: workDir})
+	if !result.Ok {
+		t.Fatalf("read failed: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "     2\tbeta") || !strings.Contains(result.Content, "     3\tgamma") {
+		t.Fatalf("line numbers missing: %q", result.Content)
+	}
+}
+
+// TestReadFileTool_OffsetOutOfRange 验证超出行数时返回错误。
+func TestReadFileTool_OffsetOutOfRange(t *testing.T) {
+	workDir := t.TempDir()
+	target := filepath.Join(workDir, "short.txt")
+	if err := os.WriteFile(target, []byte("one\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := (ReadFileTool{}).Call(map[string]any{
+		"filename": "short.txt", "offset": 99,
+	}, &ToolContext{WorkPath: workDir})
+	if result.Ok || !result.IsError {
+		t.Fatalf("expected offset error, got %+v", result)
+	}
+}
+
+// TestReadFileTool_GlobalPaths 验证 benchmark 模式可读取 workdir 外文件。
+func TestReadFileTool_GlobalPaths(t *testing.T) {
+	workDir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("outside"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := (ReadFileTool{}).Call(map[string]any{"filename": outside},
+		&ToolContext{WorkPath: workDir, AllowGlobalPaths: true})
+	if !result.Ok || result.Content != "outside" {
+		t.Fatalf("global read failed: %+v", result)
 	}
 }

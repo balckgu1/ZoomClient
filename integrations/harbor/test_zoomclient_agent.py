@@ -9,6 +9,7 @@ import re
 import yaml
 
 from integrations.harbor.zoomclient_agent import (
+    _build_command,
     _model_id,
     _render_config_yaml,
     _render_models_yaml,
@@ -119,13 +120,14 @@ def test_config_yaml_numeric_defaults_match_eval_pipeline() -> None:
     """数值默认值应与 eval 单发链路的兜底一致，避免行为漂移。"""
     data = yaml.safe_load(_render_config_yaml("/app"))
 
-    assert data["agentloop"]["maxTurns"] == 50
+    assert data["agentloop"]["maxTurns"] == 300
+    assert data["agentloop"]["todoRoundsThreshold"] == 9
     assert data["agentloop"]["maxTools"] == 5
     assert data["tools"]["defaultBashTimeout"] == 120
     assert data["compact"]["persistThreshold"] == 65536
     assert data["compact"]["previewBytes"] == 4096
     assert data["compact"]["keepRecentToolResults"] == 10
-    assert data["compact"]["contextLimit"] == 1048576
+    assert "contextLimit" not in data["compact"]
 
 
 def test_config_yaml_skills_dirs_empty_list() -> None:
@@ -143,3 +145,13 @@ def test_config_yaml_work_dir_is_parameterized() -> None:
     assert data["session"]["dir"] == "/srv/task/.sessions"
     assert data["tasks"]["dir"] == "/srv/task/.tasks"
     assert data["compact"]["persistDir"] == "/srv/task/.task_outputs/tool-results"
+
+
+def test_build_command_enables_benchmark_budget() -> None:
+    """Harbor 任务应显式进入 benchmark，并与 8h/300 轮预算对齐。"""
+    command = _build_command("do the task")
+
+    assert "-benchmark" in command
+    assert "-timeout 8h" in command
+    assert "-max-turns 300" in command
+    assert "-permission root" in command

@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // TestParseFlagsOutputMode 覆盖 -mode 与 -web 别名的优先级规则。
 func TestParseFlagsOutputMode(t *testing.T) {
@@ -62,7 +65,7 @@ func TestParseFlagsOneshotDefaults(t *testing.T) {
 		t.Fatalf("默认 PermissionMode = %q, 期望 root", f.PermissionMode)
 	}
 	if f.MaxTurns != 0 {
-		t.Fatalf("默认 MaxTurns = %d, 期望 0（运行时再落到默认 50）", f.MaxTurns)
+		t.Fatalf("默认 MaxTurns = %d, 期望 0（运行时再落到默认 300）", f.MaxTurns)
 	}
 }
 
@@ -81,5 +84,26 @@ func TestParseFlagsEval(t *testing.T) {
 	}
 	if !f.EvalPromote {
 		t.Fatal("EvalPromote should be true")
+	}
+}
+
+// TestParseFlagsBenchmark 验证 benchmark 与执行预算参数。
+func TestParseFlagsBenchmark(t *testing.T) {
+	f := parseFlagsFrom([]string{"-prompt", "task", "-benchmark", "-timeout", "8h"})
+	if !f.Benchmark {
+		t.Fatal("Benchmark should be true")
+	}
+	if f.Timeout != 8*time.Hour {
+		t.Fatalf("Timeout = %s, want 8h", f.Timeout)
+	}
+}
+
+func TestParseFlagsBenchmarkDefaults(t *testing.T) {
+	f := parseFlagsFrom([]string{"-prompt", "task"})
+	if f.Benchmark {
+		t.Fatal("Benchmark should default to false")
+	}
+	if f.Timeout != 0 {
+		t.Fatalf("Timeout should default to 0, got %s", f.Timeout)
 	}
 }

@@ -47,10 +47,12 @@ type cliFlags struct {
 	EvalPricingPath  string
 	EvalBundleDir    string
 	EvalPromote      bool
-	EvalProgress     string // eval 进度显示：auto/on/off
-	Prompt           string // 非空进入非交互单发模式，执行该 prompt 后退出
-	MaxTurns         int    // 单发模式下 agent loop 最大轮次，0 表示用默认值
-	PermissionMode   string // 单发权限模式，默认 root
+	EvalProgress     string        // eval 进度显示：auto/on/off
+	Prompt           string        // 非空进入非交互单发模式，执行该 prompt 后退出
+	MaxTurns         int           // 单发模式下 agent loop 最大轮次，0 表示用默认值
+	PermissionMode   string        // 单发权限模式，默认 root
+	Benchmark        bool          // 单发 benchmark：放开全盘路径与危险命令检查
+	Timeout          time.Duration // 单发执行预算；0 时使用 8h 默认值
 }
 
 // parseFlags 解析 os.Args 中的命令行标志。
@@ -79,8 +81,10 @@ func parseFlagsFrom(args []string) cliFlags {
 	fs.BoolVar(&f.EvalPromote, "eval-promote", false, "Explicitly promote a complete passing run to baseline")
 	fs.StringVar(&f.EvalProgress, "eval-progress", "auto", "Eval progress display: auto | on | off (also writes progress.jsonl in run dir)")
 	fs.StringVar(&f.Prompt, "prompt", "", "Non-interactive one-shot: run this prompt and exit")
-	fs.IntVar(&f.MaxTurns, "max-turns", 0, "Max agent loop turns in one-shot mode (0 = default 50)")
+	fs.IntVar(&f.MaxTurns, "max-turns", 0, "Max agent loop turns in one-shot mode (0 = default 300)")
 	fs.StringVar(&f.PermissionMode, "permission", "root", "Permission mode in one-shot: root | ask | deny")
+	fs.BoolVar(&f.Benchmark, "benchmark", false, "Benchmark mode: full filesystem access, relaxed dangerous-command checks, explicit submit gate")
+	fs.DurationVar(&f.Timeout, "timeout", 0, "One-shot execution budget (default 8h; e.g. 30m, 8h)")
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
@@ -177,6 +181,12 @@ func initTools(cfg *utils.Config, client clients.ChatClient, modelname string,
 	// 日志记录器
 	log := logger.Log
 
+	// 未显式配置时按模型窗口设置压缩阈值，避免 0 导致每轮压缩或阈值过小。
+	cfg.Compact.ContextLimit = compact.ResolveContextLimit(cfg.Compact.ContextLimit, modelname)
+	if cfg.AgentLoop.TodoRoundsThreshold <= 0 {
+		cfg.AgentLoop.TodoRoundsThreshold = 9
+	}
+
 	registry := tools.NewToolRegister()
 
 	// 注册基础工具
@@ -185,6 +195,8 @@ func initTools(cfg *utils.Config, client clients.ChatClient, modelname string,
 	registry.Register(tools.ReadFileTool{})
 	registry.Register(tools.ListDirectory{})
 	registry.Register(tools.RunBashTool{})
+	registry.Register(tools.ProcessOutputTool{})
+	registry.Register(tools.ProcessKillTool{})
 	registry.Register(tools.GlobSearch{})
 	registry.Register(tools.GrepSearch{})
 	registry.Register(tools.WebFetchTool{})

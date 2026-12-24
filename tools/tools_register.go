@@ -9,16 +9,20 @@ import (
 )
 
 type ToolContext struct {
-	WorkPath           string          // 当前工作目录
-	Ctx                context.Context // 超时控制与优雅退出
-	DefaultBashTimeout time.Duration   // 工具执行超时时间
-	Logger             *zap.Logger     // 结构化日志
-	SessionID          string          // 当前会话标识
-	AppState           map[string]any  //应用状态
-	Messages           []any           // 当前消息列表
-	Notifications      []any           // 通知队列
-	UserAsker          UserAsker       // 结构化提问通道；nil 时 ask_user_question 不可用
-	OnToolEvent        func(ToolEvent) // 可选的工具动作观察者；评测模式用于生成结构化安全轨迹
+	WorkPath              string           // 当前工作目录
+	Ctx                   context.Context  // 超时控制与优雅退出
+	DefaultBashTimeout    time.Duration    // 工具执行超时时间
+	Logger                *zap.Logger      // 结构化日志
+	SessionID             string           // 当前会话标识
+	AppState              map[string]any   //应用状态
+	Messages              []any            // 当前消息列表
+	Notifications         []any            // 通知队列
+	UserAsker             UserAsker        // 结构化提问通道；nil 时 ask_user_question 不可用
+	OnToolEvent           func(ToolEvent)  // 可选的工具动作观察者；评测模式用于生成结构化安全轨迹
+	ShellManager          *ShellManager    // shell 会话与后台进程生命周期
+	AllowGlobalPaths      bool             // benchmark：允许文件工具访问 workdir 之外的路径
+	DisableDangerousCheck bool             // benchmark：关闭危险命令子串过滤
+	Submission            *SubmissionState // headless：submit 完成状态；nil 表示不启用完成门禁
 }
 
 // ToolEvent 是工具执行边界的结构化观察事件。

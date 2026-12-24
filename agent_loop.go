@@ -29,6 +29,8 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 	temp := s.Temperature
 	reasonLevel := s.ReasonLevel
 	logs := logger.Log
+	overflowCompactRetries := 0
+	submitNudges := 0
 
 	// 获取工具列表
 	toolList := registry.GetAll()
@@ -66,6 +68,26 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 			cfg.AgentLoop.MaxLLMRetries, pipeline)
 
 		if err != nil {
+			// 上下文溢出时原样重试没有意义：先压缩历史，最多重试两次。
+			if compact.IsContextOverflowError(err) && overflowCompactRetries < 2 {
+				beforeSize := compactManager.EstimateSize(state.Messages)
+				newMessages, compactErr := compactManager.CompactHistory(state.Messages)
+				if compactErr == nil {
+					afterSize := compactManager.EstimateSize(newMessages)
+					if afterSize < beforeSize {
+						state.Messages = newMessages
+						overflowCompactRetries++
+						em.EmitCompact(beforeSize, afterSize)
+						logs.Info("Retrying LLM call after context-overflow compaction",
+							zap.Int("retry", overflowCompactRetries),
+							zap.Int("bytes_before", beforeSize),
+							zap.Int("bytes_after", afterSize))
+						continue
+					}
+				} else {
+					logs.Warn("Context-overflow compaction failed", zap.Error(compactErr))
+				}
+			}
 			logs.Error("call llm failed", zap.Error(err))
 			em.EmitError("LLM", err.Error())
 			break
@@ -95,6 +117,16 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 
 		// 检查是否有任何工具调用，如果没有，则把 reasoning+assistant 文本渲染给用户
 		if len(response.Message.ToolCalls) == 0 {
+			// headless 要求显式 submit；未提交时最多提醒两次，避免无限循环。
+			if toolCtx != nil && toolCtx.Submission != nil && !toolCtx.Submission.IsSubmitted() && submitNudges < 2 {
+				submitNudges++
+				pipeline.AddReminder(prompt.Reminder{
+					Content: "Before finishing, run the strongest available verification, then call submit with a summary and the observed verification results. Do not stop with plain text alone.",
+					Source:  "submit",
+					OneShot: true,
+				})
+				continue
+			}
 			// 渲染推理内容
 			if response.Message.ReasoningContent != "" {
 				em.EmitReasoning(response.Message.ReasoningContent)
@@ -162,12 +194,13 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 		preDecisions := make([]hook.HookResult, len(toolCalls))
 		for i, tc := range toolCalls {
 			preDecisions[i] = hookRunner.HookRun(hook.EventPreToolUse, map[string]any{
-				"tool_name":       tc.Name,
-				"input":           tc.Arguments,
-				"call_index":      i,
-				"max_tools":       cfg.AgentLoop.MaxTools,
-				"tool_ctx":        toolCtx,
-				"sensitive_files": cfg.AgentLoop.SensitiveFiles,
+				"tool_name":                tc.Name,
+				"input":                    tc.Arguments,
+				"call_index":               i,
+				"max_tools":                cfg.AgentLoop.MaxTools,
+				"tool_ctx":                 toolCtx,
+				"dangerous_check_disabled": toolCtx != nil && toolCtx.DisableDangerousCheck,
+				"sensitive_files":          cfg.AgentLoop.SensitiveFiles,
 			})
 			if preDecisions[i].ExitCode == hook.ExitInject && preDecisions[i].Message != "" {
 				pipeline.AddReminder(prompt.Reminder{
@@ -266,6 +299,9 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 		state.TurnCount++
 		reason := "tool_result"
 		state.TransitionReason = &reason
+		if toolCtx != nil && toolCtx.Submission.IsSubmitted() {
+			break
+		}
 
 		// 完整上下文压缩
 		// 在所有工具结果追加到 state.messages 之后，判断是否触发完整压缩
@@ -404,8 +440,11 @@ func chatWithHooks(hookRunner *hook.Runner, client clients.ChatClient, model str
 		// 2. 调用 LLM 对话
 		response, err := client.Chat(model, fullMessages, toolList, options)
 
-		// 3. LLMError：调用失败时重试
+		// 3. LLMError：上下文溢出不原样重试，交给外层先压缩。
 		if err != nil {
+			if compact.IsContextOverflowError(err) {
+				return nil, err
+			}
 			decision := hookRunner.HookRun(hook.EventLLMError, map[string]any{
 				"model":          model,
 				"messages_count": len(fullMessages),

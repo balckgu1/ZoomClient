@@ -38,9 +38,9 @@ func TestEditFileTool_Parameters(t *testing.T) {
 	if !ok {
 		t.Fatal("params.properties missing or wrong type")
 	}
-	for _, key := range []string{"filename", "content"} {
+	for _, key := range []string{"filename", "content", "old_string", "new_string", "replace_all"} {
 		if _, exists := props[key]; !exists {
-			t.Errorf("params.properties missing required key: %s", key)
+			t.Errorf("params.properties missing key: %s", key)
 		}
 	}
 
@@ -52,10 +52,11 @@ func TestEditFileTool_Parameters(t *testing.T) {
 	for _, r := range required {
 		requiredSet[r] = true
 	}
-	for _, key := range []string{"filename", "content"} {
-		if !requiredSet[key] {
-			t.Errorf("params.required should contain '%s'", key)
-		}
+	if !requiredSet["filename"] {
+		t.Error("params.required should contain 'filename'")
+	}
+	if requiredSet["content"] {
+		t.Error("params.required should not require content because old_string/new_string is an alternative")
 	}
 }
 
@@ -417,5 +418,92 @@ func TestEditFileTool_ViaRegistry(t *testing.T) {
 	}
 	if string(data) != "via registry" {
 		t.Errorf("file content = %q, want %q", string(data), "via registry")
+	}
+}
+
+// TestEditFileTool_PatchUnique 验证 old_string/new_string 只替换唯一匹配。
+func TestEditFileTool_PatchUnique(t *testing.T) {
+	workDir := t.TempDir()
+	target := filepath.Join(workDir, "patch.py")
+	if err := os.WriteFile(target, []byte("a = 1\nb = 2\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := (EditFileTool{}).Call(map[string]any{
+		"filename": "patch.py", "old_string": "b = 2", "new_string": "b = 3",
+	}, &ToolContext{WorkPath: workDir})
+	if !result.Ok {
+		t.Fatalf("patch failed: %s", result.Content)
+	}
+	data, _ := os.ReadFile(target)
+	if string(data) != "a = 1\nb = 3\n" {
+		t.Fatalf("content = %q", data)
+	}
+}
+
+// TestEditFileTool_PatchRejectsMultipleMatches 验证多处匹配默认拒绝。
+func TestEditFileTool_PatchRejectsMultipleMatches(t *testing.T) {
+	workDir := t.TempDir()
+	target := filepath.Join(workDir, "multi.txt")
+	if err := os.WriteFile(target, []byte("x\nx\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := (EditFileTool{}).Call(map[string]any{
+		"filename": "multi.txt", "old_string": "x", "new_string": "y",
+	}, &ToolContext{WorkPath: workDir})
+	if result.Ok || !result.IsError {
+		t.Fatalf("expected multiple-match error, got %+v", result)
+	}
+}
+
+// TestEditFileTool_PatchReplaceAll 验证 replace_all 替换全部匹配。
+func TestEditFileTool_PatchReplaceAll(t *testing.T) {
+	workDir := t.TempDir()
+	target := filepath.Join(workDir, "all.txt")
+	if err := os.WriteFile(target, []byte("x\nx\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := (EditFileTool{}).Call(map[string]any{
+		"filename": "all.txt", "old_string": "x", "new_string": "y", "replace_all": true,
+	}, &ToolContext{WorkPath: workDir})
+	if !result.Ok {
+		t.Fatalf("replace_all failed: %s", result.Content)
+	}
+	data, _ := os.ReadFile(target)
+	if string(data) != "y\ny\n" {
+		t.Fatalf("content = %q", data)
+	}
+}
+
+// TestEditFileTool_PatchDeleteText 验证 new_string 为空时删除匹配文本。
+func TestEditFileTool_PatchDeleteText(t *testing.T) {
+	workDir := t.TempDir()
+	target := filepath.Join(workDir, "delete.txt")
+	if err := os.WriteFile(target, []byte("keep\nremove me\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := (EditFileTool{}).Call(map[string]any{
+		"filename": "delete.txt", "old_string": "remove me\n", "new_string": "",
+	}, &ToolContext{WorkPath: workDir})
+	if !result.Ok {
+		t.Fatalf("delete patch failed: %s", result.Content)
+	}
+	data, _ := os.ReadFile(target)
+	if string(data) != "keep\n" {
+		t.Fatalf("content = %q", data)
+	}
+}
+
+// TestEditFileTool_PatchNotFound 验证 old_string 不存在时返回错误。
+func TestEditFileTool_PatchNotFound(t *testing.T) {
+	workDir := t.TempDir()
+	target := filepath.Join(workDir, "missing.txt")
+	if err := os.WriteFile(target, []byte("abc"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := (EditFileTool{}).Call(map[string]any{
+		"filename": "missing.txt", "old_string": "zzz", "new_string": "y",
+	}, &ToolContext{WorkPath: workDir})
+	if result.Ok || !result.IsError {
+		t.Fatalf("expected not-found error, got %+v", result)
 	}
 }

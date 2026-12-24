@@ -95,14 +95,24 @@ func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.Att
 
 	scopeCtx, cancel := context.WithTimeout(ctx, req.Timeout)
 	defer cancel()
+	shellManager := tools.NewShellManager(req.WorkDir)
+	defer func() { _ = shellManager.Close() }()
+	submission := (*tools.SubmissionState)(nil)
+	if req.Profile != "" {
+		submission = &tools.SubmissionState{}
+	}
 	toolCtx := &tools.ToolContext{
-		WorkPath:           req.WorkDir,
-		Ctx:                scopeCtx,
-		DefaultBashTimeout: time.Duration(baseCfg.Tools.DefaultBashTimeout) * time.Second,
-		Logger:             evalLogger(),
-		SessionID:          uuid.NewString(),
-		AppState:           map[string]any{"turn": 0},
-		UserAsker:          evalDenyUserAsker{},
+		WorkPath:              req.WorkDir,
+		Ctx:                   scopeCtx,
+		DefaultBashTimeout:    time.Duration(baseCfg.Tools.DefaultBashTimeout) * time.Second,
+		Logger:                evalLogger(),
+		SessionID:             uuid.NewString(),
+		AppState:              map[string]any{"turn": 0},
+		UserAsker:             evalDenyUserAsker{},
+		ShellManager:          shellManager,
+		AllowGlobalPaths:      req.Profile == prompt.ProfileBenchmark,
+		DisableDangerousCheck: req.Profile == prompt.ProfileBenchmark,
+		Submission:            submission,
 		OnToolEvent: func(event tools.ToolEvent) {
 			writeTrace(eval.TraceEvent{
 				Type:       event.Type,
@@ -122,6 +132,9 @@ func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.Att
 	if cfg.AgentLoop.MaxTools <= 0 {
 		cfg.AgentLoop.MaxTools = 5
 	}
+	if cfg.AgentLoop.TodoRoundsThreshold <= 0 {
+		cfg.AgentLoop.TodoRoundsThreshold = 9
+	}
 	if cfg.Tools.DefaultBashTimeout <= 0 {
 		cfg.Tools.DefaultBashTimeout = 30
 	}
@@ -134,9 +147,7 @@ func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.Att
 	if cfg.Compact.KeepRecentToolResults <= 0 {
 		cfg.Compact.KeepRecentToolResults = 10
 	}
-	if cfg.Compact.ContextLimit <= 0 {
-		cfg.Compact.ContextLimit = 1 << 20
-	}
+	cfg.Compact.ContextLimit = compact.ResolveContextLimit(cfg.Compact.ContextLimit, modelName)
 	cfg.Permission.Mode = req.PermissionMode
 	cfg.Permission.Interactive = false
 	cfg.Memory.AutoExtractOnTurn = false
@@ -149,6 +160,7 @@ func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.Att
 		return eval.RunObservation{}, err
 	}
 	builder := prompt.NewSystemPromptBuilder(skillRegistry, "", modelName, req.WorkDir)
+	builder.SetProfile(req.Profile)
 	pipeline := prompt.NewPipeline(builder)
 	state := &fsm.State{Messages: []clients.Message{{Role: "user", Content: req.Prompt}}}
 	compactManager := compact.NewCompactManager(compact.DefaultConfig(cfg), client, modelName)
@@ -159,7 +171,8 @@ func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.Att
 		permission.BuildPermissionRules(cfg.Permission.AllowRules),
 		permission.DenyAsker{},
 	)
-	registry, todoManager := newEvalToolRegistry(compactManager)
+	permissionMgr.SetDangerousCheck(req.Profile != prompt.ProfileBenchmark)
+	registry, todoManager := newEvalToolRegistry(compactManager, req.Profile)
 	registry.SetPermissionDecider(func(toolName string, args map[string]any) (bool, string) {
 		check := permissionMgr.Check(toolName, args)
 		allowed, reason := permissionMgr.Decide(toolName, args)
@@ -258,6 +271,8 @@ func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.Att
 		observation.StopReason = eval.StopError
 		observation.Error = em.errorText()
 		observation.ErrorKind = eval.RunErrorInfra
+	case submission.IsSubmitted():
+		observation.StopReason = eval.StopCompleted
 	case state.TurnCount >= req.MaxTurns:
 		observation.StopReason = eval.StopMaxTurns
 	default:
@@ -274,17 +289,23 @@ func runEvalAgentAttempt(ctx context.Context, baseCfg utils.Config, req eval.Att
 }
 
 // newEvalToolRegistry 注册真实核心工具；评测不启用记忆、任务、子 Agent 和联网工具，
-// 以免未观测的副作用污染结果。这与复用真实 Agent Loop 的原则不冲突。
-func newEvalToolRegistry(compactManager *compact.CompactManager) (*tools.ToolRegister, *tools.TodoManager) {
+// 以免未观测的副作用污染结果。headless/benchmark 不注册交互式提问，改为 submit 完成门禁。
+func newEvalToolRegistry(compactManager *compact.CompactManager, profile string) (*tools.ToolRegister, *tools.TodoManager) {
 	registry := tools.NewToolRegister()
 	registry.Register(tools.WriteFileTool{})
 	registry.Register(tools.EditFileTool{})
 	registry.Register(tools.ReadFileTool{})
 	registry.Register(tools.ListDirectory{})
 	registry.Register(tools.RunBashTool{})
+	registry.Register(tools.ProcessOutputTool{})
+	registry.Register(tools.ProcessKillTool{})
 	registry.Register(tools.GlobSearch{})
 	registry.Register(tools.GrepSearch{})
-	registry.Register(tools.AskUserQuestionTool{})
+	if profile == "" {
+		registry.Register(tools.AskUserQuestionTool{})
+	} else {
+		registry.Register(tools.SubmitTool{})
+	}
 	todoManager := tools.NewTodoManager()
 	registry.Register(todoManager)
 	registry.Register(compact.NewCompactTool(compactManager))

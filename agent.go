@@ -36,12 +36,12 @@ type AgentSession struct {
 	Temperature     float64
 	ReasonLevel     string
 	Em              emitter.Emitter
-	PermissionMgr   *permission.Manager // 权限管理器
-	SessionMgr      *session.Manager    // 会话持久化管理器
-	SessionRecordID string              // 当前会话记录 ID
-	IsNewSession    bool                // 是否为新建会话（用于触发自动命名）
-	cachedTitle     string              // 缓存的会话标题，避免每帧读磁盘
-	MemoryExtractor *memory.Extractor   // per-turn 同步记忆抽取器（nil 表示功能关闭）
+	PermissionMgr   *permission.Manager  // 权限管理器
+	SessionMgr      *session.Manager     // 会话持久化管理器
+	SessionRecordID string               // 当前会话记录 ID
+	IsNewSession    bool                 // 是否为新建会话（用于触发自动命名）
+	cachedTitle     string               // 缓存的会话标题，避免每帧读磁盘
+	MemoryExtractor *memory.Extractor    // per-turn 同步记忆抽取器（nil 表示功能关闭）
 	CtxRecorder     *ctxinsight.Recorder // 上下文洞察折叠器（nil 时所有记录入口为 no-op）
 }
 

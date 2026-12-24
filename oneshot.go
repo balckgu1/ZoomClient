@@ -18,13 +18,14 @@ import (
 	"zoomClient/eval"
 	"zoomClient/logger"
 	"zoomClient/model"
+	"zoomClient/prompt"
 	"zoomClient/utils"
 
 	"go.uber.org/zap"
 )
 
 // runOneshot 以非交互方式执行单条 prompt，返回进程退出码。
-// 成功（StopCompleted）返回 0，其余（超时/达轮次上限/错误）返回非 0。
+// 成功（StopCompleted）返回 0；benchmark 下预算耗尽也返回 0，让 verifier 继续；其余真实错误返回非 0。
 func runOneshot(ctx context.Context, flags cliFlags, cfg utils.Config, registry *model.Registry) int {
 	client, modelName, err := resolveClient(registry, flags.ModelType)
 	if err != nil {
@@ -45,11 +46,19 @@ func runOneshot(ctx context.Context, flags cliFlags, cfg utils.Config, registry 
 	artifactDir := filepath.Join(workDir, ".oneshot")
 	maxTurns := flags.MaxTurns
 	if maxTurns <= 0 {
-		maxTurns = 50
+		maxTurns = 300
 	}
 	permMode := flags.PermissionMode
 	if permMode == "" {
 		permMode = "root"
+	}
+	timeout := flags.Timeout
+	if timeout <= 0 {
+		timeout = 8 * time.Hour
+	}
+	profile := prompt.ProfileHeadless
+	if flags.Benchmark {
+		profile = prompt.ProfileBenchmark
 	}
 
 	req := eval.AttemptRequest{
@@ -60,14 +69,9 @@ func runOneshot(ctx context.Context, flags cliFlags, cfg utils.Config, registry 
 		MetricsPath:    filepath.Join(artifactDir, "metrics.jsonl"),
 		TracePath:      filepath.Join(artifactDir, "trace.jsonl"),
 		MaxTurns:       maxTurns,
-		Timeout:        0, // 由外层 ctx（如 Harbor 的 agent timeout）控制
+		Timeout:        timeout,
 		PermissionMode: permMode,
-	}
-	// runEvalAgentAttempt 要求正数 timeout；外层无 deadline 时给一个宽松兜底。
-	if _, ok := ctx.Deadline(); !ok {
-		req.Timeout = 30 * time.Minute
-	} else {
-		req.Timeout = 24 * time.Hour
+		Profile:        profile,
 	}
 
 	obs := runEvalAgentAttemptWithClient(ctx, cfg, req, client, modelName)
@@ -78,6 +82,13 @@ func runOneshot(ctx context.Context, flags cliFlags, cfg utils.Config, registry 
 		return 1
 	}
 	if obs.StopReason != eval.StopCompleted {
+		// benchmark 的时间/轮次预算是正常终止，让 Harbor verifier 继续评分。
+		if flags.Benchmark && (obs.StopReason == eval.StopMaxTurns || obs.StopReason == eval.StopTimeout) {
+			logger.Log.Warn("oneshot: benchmark budget exhausted, allowing verifier to run",
+				zap.String("stop_reason", obs.StopReason),
+				zap.Int("turns", obs.Turns))
+			return 0
+		}
 		logger.Log.Warn("oneshot: not completed",
 			zap.String("stop_reason", obs.StopReason),
 			zap.Int("turns", obs.Turns))

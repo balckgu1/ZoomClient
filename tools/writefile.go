@@ -51,7 +51,7 @@ func (t WriteFileTool) Call(args map[string]any, toolCtx *ToolContext) ToolResul
 		return ToolResult{Ok: false, Content: "Error: missing content parameter", IsError: true}
 	}
 
-	targetPath, err := isSafePath(toolCtx.WorkPath, filename)
+	targetPath, err := resolveToolPath(toolCtx, filename)
 	if toolCtx.Logger != nil {
 		toolCtx.Logger.Info("Writing file", zap.String("session", toolCtx.SessionID), zap.String("filename", filename), zap.String("workdir", targetPath))
 	}

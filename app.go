@@ -126,7 +126,9 @@ func runApp(ctx context.Context, flags cliFlags) {
 		Logger:             log.Named("tool"),
 		SessionID:          uuid.NewString(),
 		AppState:           map[string]any{"turn": 0},
+		ShellManager:       tools.NewShellManager(workDir),
 	}
+	defer func() { _ = toolCtx.ShellManager.Close() }()
 
 	// 结构化提问通道：Web 模式通过 SSE 弹窗交互，CLI 模式通过标准输入交互
 	if webSess != nil {

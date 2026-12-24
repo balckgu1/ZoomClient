@@ -134,7 +134,7 @@ func (g GrepSearch) Call(args map[string]any, toolCtx *ToolContext) ToolResult {
 	// 解析搜索根路径并做工作区边界校验
 	baseDir := toolCtx.WorkPath
 	if p, ok := args["path"].(string); ok && p != "" {
-		resolved, serr := isSafePath(toolCtx.WorkPath, p)
+		resolved, serr := resolveToolPath(toolCtx, p)
 		if serr != nil {
 			return ToolResult{Ok: false, Content: fmt.Sprintf("Error: %v", serr), IsError: true}
 		}

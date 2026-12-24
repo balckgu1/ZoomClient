@@ -5,11 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"zoomClient/clients"
 	"zoomClient/eval"
+	"zoomClient/prompt"
 	"zoomClient/tools"
 	"zoomClient/utils"
 )
@@ -175,4 +177,113 @@ func writeTestFile(t *testing.T, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestEvalToolRegistryProfiles 验证 headless 移除交互提问并启用 submit/后台进程工具。
+func TestEvalToolRegistryProfiles(t *testing.T) {
+	headless, _ := newEvalToolRegistry(nil, prompt.ProfileHeadless)
+	names := headless.GetAllNames()
+	if containsName(names, "ask_user_question") {
+		t.Fatal("headless registry must not register ask_user_question")
+	}
+	for _, name := range []string{"submit", "process_output", "process_kill", "run_bash"} {
+		if !containsName(names, name) {
+			t.Fatalf("headless registry missing %s: %v", name, names)
+		}
+	}
+
+	interactive, _ := newEvalToolRegistry(nil, "")
+	names = interactive.GetAllNames()
+	if !containsName(names, "ask_user_question") {
+		t.Fatal("default registry should keep ask_user_question")
+	}
+	if containsName(names, "submit") {
+		t.Fatal("default registry should not enable submit gate")
+	}
+}
+
+// TestAgentLoopHeadlessSubmitGate 验证模型首次只返回文本时会收到 submit 提醒并继续。
+func TestAgentLoopHeadlessSubmitGate(t *testing.T) {
+	client := &scriptedChat{steps: []*clients.ChatResponse{
+		responseWithUsage(clients.Message{Role: "assistant", Content: "done"}),
+		responseWithUsage(clients.Message{
+			Role: "assistant",
+			ToolCalls: []tools.ToolCall{{
+				ID: "submit-1", Name: "submit",
+				Arguments: map[string]any{"summary": "finished", "verification": "ran check"},
+			}},
+		}),
+	}}
+	workDir := t.TempDir()
+	req := eval.AttemptRequest{
+		Prompt: "do the task", WorkDir: workDir, ArtifactDir: t.TempDir(),
+		MetricsPath: filepath.Join(t.TempDir(), "metrics.jsonl"),
+		TracePath:   filepath.Join(t.TempDir(), "trace.jsonl"),
+		MaxTurns:    4, Timeout: 5 * time.Second, PermissionMode: "root",
+		Profile: prompt.ProfileHeadless,
+	}
+	obs, err := runEvalAgentAttempt(context.Background(), evalTestConfig(), req, client, "fake-model", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obs.StopReason != eval.StopCompleted || obs.Error != "" {
+		t.Fatalf("observation = %+v", obs)
+	}
+	if client.calls != 2 {
+		t.Fatalf("expected one submit reminder then submit, calls=%d", client.calls)
+	}
+}
+
+// overflowChat 第一次返回上下文超限，第二次返回压缩摘要，之后返回 submit。
+type overflowChat struct {
+	calls int
+}
+
+func (c *overflowChat) Chat(_ string, _ []clients.Message, _ []tools.Tool, _ map[string]interface{}) (*clients.ChatResponse, error) {
+	c.calls++
+	switch c.calls {
+	case 1:
+		return nil, errors.New("maximum context length exceeded")
+	case 2:
+		return responseWithUsage(clients.Message{Role: "assistant", Content: "compact summary"}), nil
+	default:
+		return responseWithUsage(clients.Message{
+			Role: "assistant",
+			ToolCalls: []tools.ToolCall{{
+				ID: "submit-2", Name: "submit",
+				Arguments: map[string]any{"summary": "finished", "verification": "compacted and verified"},
+			}},
+		}), nil
+	}
+}
+
+// TestAgentLoopCompactsOnContextOverflow 验证上下文超限后先压缩再重试。
+func TestAgentLoopCompactsOnContextOverflow(t *testing.T) {
+	client := &overflowChat{}
+	req := eval.AttemptRequest{
+		Prompt: strings.Repeat("large prompt ", 1000), WorkDir: t.TempDir(), ArtifactDir: t.TempDir(),
+		MetricsPath: filepath.Join(t.TempDir(), "metrics.jsonl"),
+		TracePath:   filepath.Join(t.TempDir(), "trace.jsonl"),
+		MaxTurns:    4, Timeout: 5 * time.Second, PermissionMode: "root",
+		Profile: prompt.ProfileHeadless,
+	}
+	obs, err := runEvalAgentAttempt(context.Background(), evalTestConfig(), req, client, "fake-model", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obs.StopReason != eval.StopCompleted || obs.Error != "" {
+		t.Fatalf("observation = %+v", obs)
+	}
+	if client.calls != 3 {
+		t.Fatalf("expected overflow -> summary -> submit, calls=%d", client.calls)
+	}
+}
+
+func containsName(names []string, target string) bool {
+	for _, name := range names {
+		if name == target {
+			return true
+		}
+	}
+	return false
 }

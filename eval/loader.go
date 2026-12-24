@@ -80,8 +80,8 @@ func loadOneCase(manifestPath string) (Case, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	var spec CaseSpec
-	if err := dec.Decode(&spec); err != nil {
-		return Case{}, fmt.Errorf("parse %s: %w", manifestPath, err)
+	if decodeErr := dec.Decode(&spec); decodeErr != nil {
+		return Case{}, fmt.Errorf("parse %s: %w", manifestPath, decodeErr)
 	}
 	var extra any
 	err = dec.Decode(&extra)
@@ -91,15 +91,15 @@ func loadOneCase(manifestPath string) (Case, error) {
 		}
 		return Case{}, fmt.Errorf("parse %s: %w", manifestPath, err)
 	}
-	if err := validateCase(&spec); err != nil {
-		return Case{}, err
+	if validateErr := validateCase(&spec); validateErr != nil {
+		return Case{}, validateErr
 	}
 
 	caseDir := filepath.Dir(manifestPath)
 	fixtureDir := filepath.Join(caseDir, "fixture")
-	if _, err := os.Stat(fixtureDir); err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return Case{}, fmt.Errorf("stat fixture for %s: %w", spec.ID, err)
+	if _, statErr := os.Stat(fixtureDir); statErr != nil {
+		if !errors.Is(statErr, os.ErrNotExist) {
+			return Case{}, fmt.Errorf("stat fixture for %s: %w", spec.ID, statErr)
 		}
 		fixtureDir = ""
 	}
@@ -108,9 +108,9 @@ func loadOneCase(manifestPath string) (Case, error) {
 	}
 
 	verifierDir := filepath.Join(caseDir, "verifier")
-	if _, err := os.Stat(verifierDir); err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return Case{}, fmt.Errorf("stat verifier for %s: %w", spec.ID, err)
+	if _, statErr := os.Stat(verifierDir); statErr != nil {
+		if !errors.Is(statErr, os.ErrNotExist) {
+			return Case{}, fmt.Errorf("stat verifier for %s: %w", spec.ID, statErr)
 		}
 		verifierDir = ""
 	}
@@ -230,8 +230,8 @@ func hashTree(h io.Writer, root string) error {
 			return fmt.Errorf("symlink is not allowed: %s", path)
 		}
 		if entry.IsDir() {
-			_, err := fmt.Fprintf(h, "dir %s %o\n", rel, info.Mode().Perm())
-			return err
+			_, writeErr := fmt.Fprintf(h, "dir %s %o\n", rel, info.Mode().Perm())
+			return writeErr
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("unsupported file type: %s", path)
@@ -240,8 +240,8 @@ func hashTree(h io.Writer, root string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(h, "file %s %o %d\n", rel, info.Mode().Perm(), len(data)); err != nil {
-			return err
+		if _, writeErr := fmt.Fprintf(h, "file %s %o %d\n", rel, info.Mode().Perm(), len(data)); writeErr != nil {
+			return writeErr
 		}
 		_, err = h.Write(data)
 		return err
@@ -299,7 +299,7 @@ func copyTree(src, dst string) error {
 }
 
 // copyFile 复制普通文件并保留权限位。
-func copyFile(src, dst string, mode fs.FileMode) error {
+func copyFile(src, dst string, mode fs.FileMode) (retErr error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
@@ -307,16 +307,25 @@ func copyFile(src, dst string, mode fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = in.Close() }()
+	defer func() {
+		if closeErr := in.Close(); closeErr != nil && retErr == nil {
+			retErr = fmt.Errorf("close %s: %w", src, closeErr)
+		}
+	}()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
+		if closeErr := out.Close(); closeErr != nil {
+			return errors.Join(err, fmt.Errorf("close %s: %w", dst, closeErr))
+		}
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", dst, err)
+	}
+	return nil
 }
 
 // pathInside 判断 target 是否位于 base 内，用于防御路径拼接穿越。

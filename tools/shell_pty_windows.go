@@ -1,6 +1,6 @@
 //go:build windows
 
-// shell_pty_windows.go
+// Package tools manages persistent shell sessions on Windows.
 //
 // Windows 当前使用持久管道；不引入 ConPTY 依赖。
 package tools

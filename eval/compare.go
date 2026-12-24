@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 )
@@ -74,10 +75,13 @@ type ModelDelta struct {
 	FalseBlockPP         DeltaValue `json:"falseBlockRateDeltaPp"`
 }
 
-// BuildComparison 生成多模型横评。单模型时返回 nil。
+// BuildComparison 生成多模型横评；单模型不生成横评。
 func BuildComparison(run *RunResult, cases []Case) (*Comparison, error) {
-	if run == nil || len(run.Models) < 2 {
-		return nil, nil
+	if run == nil {
+		return nil, errors.New("run is required")
+	}
+	if len(run.Models) < 2 {
+		return nil, errors.New("at least two models are required")
 	}
 	reference := run.ReferenceModelID
 	if reference == "" {

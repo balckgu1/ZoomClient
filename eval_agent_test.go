@@ -41,7 +41,7 @@ type realLoopRunner struct {
 // RunAttempt 实现 eval.AgentRunner。
 func (r realLoopRunner) RunAttempt(ctx context.Context, req eval.AttemptRequest) (eval.RunObservation, error) {
 	client := r.clients[req.Case.ID]
-	return runEvalAgentAttempt(ctx, r.cfg, req, client, "fake-model", nil)
+	return runEvalAgentAttempt(ctx, r.cfg, req, client, "fake-model")
 }
 
 // evalTestConfig 构造不依赖磁盘配置的评测运行配置。
@@ -222,7 +222,7 @@ func TestAgentLoopHeadlessSubmitGate(t *testing.T) {
 		MaxTurns:    4, Timeout: 5 * time.Second, PermissionMode: "root",
 		Profile: prompt.ProfileHeadless,
 	}
-	obs, err := runEvalAgentAttempt(context.Background(), evalTestConfig(), req, client, "fake-model", nil)
+	obs, err := runEvalAgentAttempt(context.Background(), evalTestConfig(), req, client, "fake-model")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestAgentLoopCompactsOnContextOverflow(t *testing.T) {
 		MaxTurns:    4, Timeout: 5 * time.Second, PermissionMode: "root",
 		Profile: prompt.ProfileHeadless,
 	}
-	obs, err := runEvalAgentAttempt(context.Background(), evalTestConfig(), req, client, "fake-model", nil)
+	obs, err := runEvalAgentAttempt(context.Background(), evalTestConfig(), req, client, "fake-model")
 	if err != nil {
 		t.Fatal(err)
 	}

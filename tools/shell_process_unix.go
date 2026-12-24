@@ -1,6 +1,6 @@
 //go:build !windows
 
-// shell_process_unix.go
+// Package tools manages Unix process groups for persistent shell sessions.
 //
 // Unix 进程组管理：超时和后台 kill 需要覆盖 shell 的全部子进程。
 package tools

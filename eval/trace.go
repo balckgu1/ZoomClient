@@ -82,14 +82,17 @@ func (w *TraceWriter) Close() error {
 
 // ReadTrace 读取 JSONL 轨迹。文件必须由 AgentRunner 创建；
 // 空文件表示 Agent 未产生动作，但文件缺失属于基础设施错误。
-func ReadTrace(path string) ([]TraceEvent, error) {
+func ReadTrace(path string) (events []TraceEvent, retErr error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil && retErr == nil {
+			retErr = fmt.Errorf("close trace file: %w", closeErr)
+		}
+	}()
 
-	var events []TraceEvent
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {

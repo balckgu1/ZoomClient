@@ -327,7 +327,7 @@ func ratioDeltaPP(current, baseline Ratio) *float64 {
 }
 
 // SaveBaseline 原子写入基线文件。
-func SaveBaseline(path string, baseline *BaselineFile) error {
+func SaveBaseline(path string, baseline *BaselineFile) (retErr error) {
 	if baseline == nil {
 		return errors.New("baseline is nil")
 	}
@@ -344,13 +344,25 @@ func SaveBaseline(path string, baseline *BaselineFile) error {
 		return err
 	}
 	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		if removeErr := os.Remove(tmpName); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			retErr = errors.Join(retErr, fmt.Errorf("remove temporary baseline: %w", removeErr))
+		}
+	}()
 	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
+		if closeErr := tmp.Close(); closeErr != nil {
+			return errors.Join(err, fmt.Errorf("close temporary baseline: %w", closeErr))
+		}
 		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	return nil
 }

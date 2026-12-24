@@ -19,7 +19,11 @@ func TestShellManagerPTYSession(t *testing.T) {
 		t.Skip("bash not available")
 	}
 	manager := NewShellManager(t.TempDir())
-	defer manager.Close()
+	t.Cleanup(func() {
+		if err := manager.Close(); err != nil {
+			t.Errorf("close shell manager: %v", err)
+		}
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

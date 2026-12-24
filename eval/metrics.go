@@ -36,7 +36,7 @@ type metricsLine struct {
 
 // SummarizeMetrics 读取一次 attempt 的 metrics.jsonl。
 // 文件不存在视为指标缺失；调用方应将其记录为基础设施错误。
-func SummarizeMetrics(path string) (MetricsSummary, error) {
+func SummarizeMetrics(path string) (summary MetricsSummary, retErr error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -44,9 +44,12 @@ func SummarizeMetrics(path string) (MetricsSummary, error) {
 		}
 		return MetricsSummary{}, err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil && retErr == nil {
+			retErr = fmt.Errorf("close metrics file: %w", closeErr)
+		}
+	}()
 
-	var summary MetricsSummary
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	for scanner.Scan() {

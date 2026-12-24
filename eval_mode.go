@@ -47,8 +47,8 @@ func runEvalPrepareMode(ctx context.Context, flags cliFlags, registry *model.Reg
 	if err != nil {
 		return err
 	}
-	if err := validateReferenceModel(flags.ReferenceModel, models); err != nil {
-		return err
+	if validateErr := validateReferenceModel(flags.ReferenceModel, models); validateErr != nil {
+		return validateErr
 	}
 	cases, err := eval.LoadCases(flags.EvalCasesDir)
 	if err != nil {
@@ -76,15 +76,15 @@ func runEvalAgentMode(ctx context.Context, flags cliFlags, cfg *utils.Config, re
 	if err != nil {
 		return err
 	}
-	if err := validateSandboxPolicy(cases); err != nil {
-		return err
+	if validateErr := validateSandboxPolicy(cases); validateErr != nil {
+		return validateErr
 	}
-	if err := validateBundleRuntime(bundle, registry); err != nil {
-		return err
+	if validateErr := validateBundleRuntime(bundle, registry); validateErr != nil {
+		return validateErr
 	}
 	runDir := filepath.Join(flags.EvalRunsDir, bundle.RunID)
-	if err := ensureNewRunDir(runDir); err != nil {
-		return err
+	if runDirErr := ensureNewRunDir(runDir); runDirErr != nil {
+		return runDirErr
 	}
 	reporter, err := newEvalProgressReporter(os.Stderr, runDir, flags.EvalProgress)
 	if err != nil {
@@ -119,11 +119,11 @@ func runEvalVerifyMode(ctx context.Context, flags cliFlags, cfg *utils.Config) e
 	if err != nil {
 		return err
 	}
-	if err := eval.ValidateBundleAgainstCases(bundle, cases); err != nil {
-		return err
+	if validateErr := eval.ValidateBundleAgainstCases(bundle, cases); validateErr != nil {
+		return validateErr
 	}
-	if err := validateVerifierPrereqs(cases); err != nil {
-		return err
+	if prereqErr := validateVerifierPrereqs(cases); prereqErr != nil {
+		return prereqErr
 	}
 	pricing, err := eval.LoadPricing(flags.EvalPricingPath)
 	if err != nil {
@@ -184,11 +184,11 @@ func runEvalCombinedMode(ctx context.Context, flags cliFlags, cfg *utils.Config,
 	if err != nil {
 		return err
 	}
-	if err := validateSandboxPolicy(cases); err != nil {
-		return err
+	if validateErr := validateSandboxPolicy(cases); validateErr != nil {
+		return validateErr
 	}
-	if err := validateVerifierPrereqs(cases); err != nil {
-		return err
+	if prereqErr := validateVerifierPrereqs(cases); prereqErr != nil {
+		return prereqErr
 	}
 	pricing, err := eval.LoadPricing(flags.EvalPricingPath)
 	if err != nil {

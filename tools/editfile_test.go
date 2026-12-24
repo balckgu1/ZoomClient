@@ -434,7 +434,10 @@ func TestEditFileTool_PatchUnique(t *testing.T) {
 	if !result.Ok {
 		t.Fatalf("patch failed: %s", result.Content)
 	}
-	data, _ := os.ReadFile(target)
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if string(data) != "a = 1\nb = 3\n" {
 		t.Fatalf("content = %q", data)
 	}
@@ -468,7 +471,10 @@ func TestEditFileTool_PatchReplaceAll(t *testing.T) {
 	if !result.Ok {
 		t.Fatalf("replace_all failed: %s", result.Content)
 	}
-	data, _ := os.ReadFile(target)
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if string(data) != "y\ny\n" {
 		t.Fatalf("content = %q", data)
 	}
@@ -487,7 +493,10 @@ func TestEditFileTool_PatchDeleteText(t *testing.T) {
 	if !result.Ok {
 		t.Fatalf("delete patch failed: %s", result.Content)
 	}
-	data, _ := os.ReadFile(target)
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if string(data) != "keep\n" {
 		t.Fatalf("content = %q", data)
 	}

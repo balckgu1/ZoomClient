@@ -1,4 +1,4 @@
-// shell_manager.go
+// Package tools implements the built-in agent tools.
 //
 // ShellManager 统一管理同步命令、持久 shell 会话与后台进程。
 // 它把进程生命周期收敛到 ToolContext，避免工具调用结束后遗留子进程。
@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -111,7 +112,9 @@ func (m *ShellManager) Run(ctx context.Context, req ShellRequest) ShellResult {
 	m.mu.Lock()
 	delete(m.sessions, req.SessionID)
 	m.mu.Unlock()
-	_ = entry.session.Close()
+	if closeErr := entry.session.Close(); closeErr != nil && !errors.Is(closeErr, os.ErrProcessDone) {
+		result.Output = joinOutput(result.Output, "close session: "+closeErr.Error())
+	}
 	return result
 }
 
@@ -202,12 +205,21 @@ func (m *ShellManager) KillProcess(id string) (ShellResult, bool) {
 	if !ok {
 		return ShellResult{}, false
 	}
-	_ = terminateCommand(process.cmd)
+	var terminateErr error
+	select {
+	case <-process.done:
+	default:
+		terminateErr = terminateCommand(process.cmd)
+	}
 	select {
 	case <-process.done:
 	case <-time.After(3 * time.Second):
 	}
-	return process.snapshot(), true
+	result := process.snapshot()
+	if terminateErr != nil && !errors.Is(terminateErr, os.ErrProcessDone) {
+		result.Output = joinOutput(result.Output, "terminate process: "+terminateErr.Error())
+	}
+	return result, true
 }
 
 // Close 关闭全部持久会话并终止全部后台进程。
@@ -230,13 +242,23 @@ func (m *ShellManager) Close() error {
 	m.processes = make(map[string]*BackgroundProcess)
 	m.mu.Unlock()
 
+	var closeErrors []error
 	for _, entry := range sessions {
-		_ = entry.session.Close()
+		if closeErr := entry.session.Close(); closeErr != nil && !errors.Is(closeErr, os.ErrProcessDone) {
+			closeErrors = append(closeErrors, fmt.Errorf("close session: %w", closeErr))
+		}
 	}
 	for _, process := range processes {
-		_ = terminateCommand(process.cmd)
+		select {
+		case <-process.done:
+			continue
+		default:
+		}
+		if terminateErr := terminateCommand(process.cmd); terminateErr != nil && !errors.Is(terminateErr, os.ErrProcessDone) {
+			closeErrors = append(closeErrors, fmt.Errorf("terminate process: %w", terminateErr))
+		}
 	}
-	return nil
+	return errors.Join(closeErrors...)
 }
 
 // BackgroundProcess 是后台进程的可查询句柄。

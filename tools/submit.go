@@ -1,4 +1,4 @@
-// submit.go
+// Package tools implements the built-in agent tools.
 //
 // submit 工具：headless 模式下由模型显式声明任务完成，并记录验证证据。
 package tools

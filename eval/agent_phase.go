@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -141,12 +142,12 @@ func RunAgentPhase(ctx context.Context, opts AgentPhaseOptions, cases []Case) (*
 
 // runAgentOnlyAttempt 执行一次 Agent 并复制工作区快照，不注入 verifier。
 func runAgentOnlyAttempt(ctx context.Context, agent AgentRunner, now func() time.Time,
-	model ModelRef, c Case, caseDir string, attemptNo int) (AgentAttemptMeta, error) {
+	model ModelRef, c Case, caseDir string, attemptNo int) (meta AgentAttemptMeta, retErr error) {
 	attemptDir := filepath.Join(caseDir, fmt.Sprintf("attempt-%d", attemptNo))
 	artifactDir := filepath.Join(attemptDir, "artifacts")
 	metricsPath := filepath.Join(attemptDir, "metrics.jsonl")
 	tracePath := filepath.Join(attemptDir, "trace.jsonl")
-	meta := AgentAttemptMeta{
+	meta = AgentAttemptMeta{
 		Attempt:         attemptNo,
 		Status:          "infra_error",
 		CaseID:          c.ID,
@@ -160,7 +161,11 @@ func runAgentOnlyAttempt(ctx context.Context, agent AgentRunner, now func() time
 		meta.Error = err.Error()
 		return meta, nil
 	}
-	defer func() { _ = os.RemoveAll(workDir) }()
+	defer func() {
+		if cleanupErr := os.RemoveAll(workDir); cleanupErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("remove agent workdir: %w", cleanupErr))
+		}
+	}()
 	if err := os.MkdirAll(artifactDir, 0o755); err != nil {
 		meta.Error = err.Error()
 		return meta, nil

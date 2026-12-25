@@ -1,0 +1,12 @@
+id: coding/go-fix-reverse
+kind: coding
+prompt: 修复 ReverseString，使其按 Unicode 字符反转字符串，并保证 go test ./... 通过。
+repeat: 3
+limits:
+  timeout: 180s
+  maxTurns: 20
+policy:
+  permissionMode: root
+verify:
+  command: ["go", "test", "-tags", "evaltask", "./..."]
+  timeout: 120s

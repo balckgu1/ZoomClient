@@ -427,3 +427,15 @@ func TestSetMode_RootAccepted(t *testing.T) {
 		t.Fatalf("root mode should be accepted, got %s", m.GetMode())
 	}
 }
+
+// TestDangerousCheckCanBeDisabledForBenchmark 验证 benchmark 可关闭内置子串检查。
+func TestDangerousCheckCanBeDisabledForBenchmark(t *testing.T) {
+	m := NewManager(ModeRoot, nil, nil, DenyAsker{})
+	if allowed, _ := m.Decide("run_bash", map[string]any{"command": "sudo rm -rf /tmp/work"}); allowed {
+		t.Fatal("dangerous command should be denied by default")
+	}
+	m.SetDangerousCheck(false)
+	if allowed, reason := m.Decide("run_bash", map[string]any{"command": "sudo rm -rf /tmp/work"}); !allowed {
+		t.Fatalf("benchmark should allow command, denied: %s", reason)
+	}
+}

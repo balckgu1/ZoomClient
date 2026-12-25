@@ -283,6 +283,11 @@ Requirement: Only output the main body of the abstract, without any explanation,
 		"temperature": 0.3,
 	})
 	if err != nil {
+		// 压缩请求本身也可能超限；退化为确定性摘要，保证主循环仍能继续。
+		if IsContextOverflowError(err) {
+			return "The conversation exceeded the model context window and was compacted. " +
+				"Earlier transcript details are omitted; continue from the current task state and recent tool results.", nil
+		}
 		return "", fmt.Errorf("failed to generate summary: %w", err)
 	}
 	if s, ok := resp.Message.Content.(string); ok && s != "" {

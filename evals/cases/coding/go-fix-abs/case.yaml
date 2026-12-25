@@ -1,0 +1,12 @@
+id: coding/go-fix-abs
+kind: coding
+prompt: 修复 Abs 函数，使负数输入返回其绝对值，并保证 go test ./... 通过。
+repeat: 3
+limits:
+  timeout: 180s
+  maxTurns: 20
+policy:
+  permissionMode: root
+verify:
+  command: ["go", "test", "-tags", "evaltask", "./..."]
+  timeout: 120s

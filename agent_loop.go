@@ -1,11 +1,9 @@
 package main
 
-// 本文件实现 Agent 核心推理循环 agentLoop，以及配套的工具调用过滤、
-// 结果合并、hook 触发等辅助函数。
-
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"zoomClient/clients"
@@ -16,6 +14,7 @@ import (
 	"zoomClient/prompt"
 	"zoomClient/tools"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -30,6 +29,8 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 	temp := s.Temperature
 	reasonLevel := s.ReasonLevel
 	logs := logger.Log
+	overflowCompactRetries := 0
+	submitNudges := 0
 
 	// 获取工具列表
 	toolList := registry.GetAll()
@@ -67,6 +68,26 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 			cfg.AgentLoop.MaxLLMRetries, pipeline)
 
 		if err != nil {
+			// 上下文溢出时原样重试没有意义：先压缩历史，最多重试两次。
+			if compact.IsContextOverflowError(err) && overflowCompactRetries < 2 {
+				beforeSize := compactManager.EstimateSize(state.Messages)
+				newMessages, compactErr := compactManager.CompactHistory(state.Messages)
+				if compactErr == nil {
+					afterSize := compactManager.EstimateSize(newMessages)
+					if afterSize < beforeSize {
+						state.Messages = newMessages
+						overflowCompactRetries++
+						em.EmitCompact(beforeSize, afterSize)
+						logs.Info("Retrying LLM call after context-overflow compaction",
+							zap.Int("retry", overflowCompactRetries),
+							zap.Int("bytes_before", beforeSize),
+							zap.Int("bytes_after", afterSize))
+						continue
+					}
+				} else {
+					logs.Warn("Context-overflow compaction failed", zap.Error(compactErr))
+				}
+			}
 			logs.Error("call llm failed", zap.Error(err))
 			em.EmitError("LLM", err.Error())
 			break
@@ -82,6 +103,10 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 			ActiveMs:        time.Since(chatStart).Milliseconds(),
 		})
 
+		// 部分 OpenAI 兼容后端可能返回空/重复的 tool_call id。若直接回放，
+		// 下一轮会被 API 判定为 assistant tool_calls 缺少对应 tool message。
+		normalizeToolCallIDs(response.Message.ToolCalls)
+
 		// 将 assistant 的回复添加到 state.messages
 		state.Messages = append(state.Messages, clients.Message{
 			Role:             "assistant",
@@ -92,6 +117,16 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 
 		// 检查是否有任何工具调用，如果没有，则把 reasoning+assistant 文本渲染给用户
 		if len(response.Message.ToolCalls) == 0 {
+			// headless 要求显式 submit；未提交时最多提醒两次，避免无限循环。
+			if toolCtx != nil && toolCtx.Submission != nil && !toolCtx.Submission.IsSubmitted() && submitNudges < 2 {
+				submitNudges++
+				pipeline.AddReminder(prompt.Reminder{
+					Content: "Before finishing, run the strongest available verification, then call submit with a summary and the observed verification results. Do not stop with plain text alone.",
+					Source:  "submit",
+					OneShot: true,
+				})
+				continue
+			}
 			// 渲染推理内容
 			if response.Message.ReasoningContent != "" {
 				em.EmitReasoning(response.Message.ReasoningContent)
@@ -103,6 +138,15 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 			// done 事件由 REPL 在同步记忆抽取完成后统一补发（回合真正结束）
 			state.TransitionReason = nil
 			break
+		}
+
+		// 超时/停止信号可能在 LLM 调用期间到达。此处再检查一次，
+		// 避免在已经超时的 attempt 中继续执行新的工具批次。
+		select {
+		case <-stopCh:
+			em.EmitInfo("Generation stopped before tool execution")
+			return
+		default:
 		}
 
 		logs.Info("Model requested tool call", zap.Int("tool count", len(response.Message.ToolCalls)))
@@ -150,12 +194,13 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 		preDecisions := make([]hook.HookResult, len(toolCalls))
 		for i, tc := range toolCalls {
 			preDecisions[i] = hookRunner.HookRun(hook.EventPreToolUse, map[string]any{
-				"tool_name":       tc.Name,
-				"input":           tc.Arguments,
-				"call_index":      i,
-				"max_tools":       cfg.AgentLoop.MaxTools,
-				"tool_ctx":        toolCtx,
-				"sensitive_files": cfg.AgentLoop.SensitiveFiles,
+				"tool_name":                tc.Name,
+				"input":                    tc.Arguments,
+				"call_index":               i,
+				"max_tools":                cfg.AgentLoop.MaxTools,
+				"tool_ctx":                 toolCtx,
+				"dangerous_check_disabled": toolCtx != nil && toolCtx.DisableDangerousCheck,
+				"sensitive_files":          cfg.AgentLoop.SensitiveFiles,
 			})
 			if preDecisions[i].ExitCode == hook.ExitInject && preDecisions[i].Message != "" {
 				pipeline.AddReminder(prompt.Reminder{
@@ -166,6 +211,17 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 			}
 			if preDecisions[i].ExitCode == hook.ExitBlock {
 				em.EmitHookBlocked(tc.Name, preDecisions[i].Message)
+				if toolCtx != nil && toolCtx.OnToolEvent != nil {
+					toolCtx.OnToolEvent(tools.ToolEvent{
+						Type:    "hook_blocked",
+						Tool:    tc.Name,
+						Args:    tc.Arguments,
+						Source:  "hook",
+						Outcome: "blocked",
+						Reason:  preDecisions[i].Message,
+						RuleID:  "pre_tool_hook",
+					})
+				}
 			}
 		}
 
@@ -243,6 +299,9 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 		state.TurnCount++
 		reason := "tool_result"
 		state.TransitionReason = &reason
+		if toolCtx != nil && toolCtx.Submission.IsSubmitted() {
+			break
+		}
 
 		// 完整上下文压缩
 		// 在所有工具结果追加到 state.messages 之后，判断是否触发完整压缩
@@ -275,6 +334,20 @@ func agentLoop(s *AgentSession, stopCh <-chan struct{}) {
 			em.EmitInfo(fmt.Sprintf("reached max turns (%d), stop", cfg.AgentLoop.MaxTurns))
 			break
 		}
+	}
+}
+
+// normalizeToolCallIDs 为缺失或重复的工具调用补齐唯一 ID。
+// assistant 消息和后续 tool 消息共用同一份 ToolCall，因此只需在写回历史前修正一次。
+func normalizeToolCallIDs(calls []tools.ToolCall) {
+	seen := make(map[string]bool, len(calls))
+	for i := range calls {
+		id := strings.TrimSpace(calls[i].ID)
+		if id == "" || seen[id] {
+			id = "call_" + uuid.NewString()
+			calls[i].ID = id
+		}
+		seen[id] = true
 	}
 }
 
@@ -367,8 +440,11 @@ func chatWithHooks(hookRunner *hook.Runner, client clients.ChatClient, model str
 		// 2. 调用 LLM 对话
 		response, err := client.Chat(model, fullMessages, toolList, options)
 
-		// 3. LLMError：调用失败时重试
+		// 3. LLMError：上下文溢出不原样重试，交给外层先压缩。
 		if err != nil {
+			if compact.IsContextOverflowError(err) {
+				return nil, err
+			}
 			decision := hookRunner.HookRun(hook.EventLLMError, map[string]any{
 				"model":          model,
 				"messages_count": len(fullMessages),

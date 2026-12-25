@@ -23,6 +23,11 @@ func OnSessionStart(payload map[string]any) HookResult {
 func PreToolBlockDangerous(payload map[string]any) HookResult {
 	toolName, _ := payload["tool_name"].(string)
 
+	// benchmark 显式关闭危险命令子串过滤；deny rules 仍由权限管理器处理。
+	if disabled, _ := payload["dangerous_check_disabled"].(bool); disabled {
+		return HookResult{ExitCode: ExitContinue}
+	}
+
 	// 如果不是 run_bash 工具，则继续
 	if toolName != "run_bash" {
 		return HookResult{ExitCode: ExitContinue}

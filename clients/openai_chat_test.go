@@ -119,6 +119,25 @@ func TestConvertToOpenAIMessages(t *testing.T) {
 	}
 }
 
+// TestConvertToOpenAIMessages_EmptyToolContent 防止严格 OpenAI 实现把空 tool 结果判为缺失。
+func TestConvertToOpenAIMessages_EmptyToolContent(t *testing.T) {
+	messages := []Message{
+		{Role: "tool", Content: "", ToolCallID: "call_empty"},
+		{Role: "tool", Content: nil, ToolCallID: "call_nil"},
+		{Role: "tool", Content: "   ", ToolCallID: "call_space"},
+	}
+	result := convertToOpenAIMessages(messages)
+	for i, msg := range result {
+		text, ok := msg.Content.(string)
+		if !ok || text == "" {
+			t.Fatalf("message[%d] content = %#v, want non-empty placeholder", i, msg.Content)
+		}
+		if msg.ToolCallID == "" {
+			t.Fatalf("message[%d] lost tool_call_id", i)
+		}
+	}
+}
+
 func TestConvertToOpenAIMessages_WithReasoningContent(t *testing.T) {
 	messages := []Message{
 		{

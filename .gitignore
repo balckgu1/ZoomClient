@@ -14,7 +14,9 @@ bak/
 !evals/**/*.yaml
 
 doc/
-docs/
+docs/*
+!docs/evolution/
+!docs/evolution/**
 
 *.exe
 TODO.md

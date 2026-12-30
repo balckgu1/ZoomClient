@@ -63,19 +63,6 @@ func storeAssertNoLock(t *testing.T, lockPath string) {
 	}
 }
 
-func storeWriteLog(t *testing.T, eventsPath string, lines ...[]byte) {
-	t.Helper()
-	var buf bytes.Buffer
-	for _, line := range lines {
-		buf.Write(line)
-		if len(line) == 0 || line[len(line)-1] != '\n' {
-			buf.WriteByte('\n')
-		}
-	}
-	requireNoError(t, os.MkdirAll(filepath.Dir(eventsPath), 0700))
-	requireNoError(t, os.WriteFile(eventsPath, buf.Bytes(), 0600))
-}
-
 func storeEventLine(t *testing.T, event Event) []byte {
 	t.Helper()
 	line, err := EncodeCompactJSON(event)
@@ -263,8 +250,8 @@ func TestFileStore_RejectsIDConflict(t *testing.T) {
 		if conflict.DedupeSHA256 == res.Event.DedupeSHA256 {
 			t.Fatal("test setup: dedupe hashes must differ")
 		}
-		got, err := store.Append(ctx, hash, conflict)
-		requireErrIs(t, err, ErrIDConflict)
+		got, conflictErr := store.Append(ctx, hash, conflict)
+		requireErrIs(t, conflictErr, ErrIDConflict)
 		if !reflect.DeepEqual(got, AppendResult{}) {
 			t.Fatalf("conflict returned non-zero result: %+v", got)
 		}
@@ -276,8 +263,8 @@ func TestFileStore_RejectsIDConflict(t *testing.T) {
 
 	t.Run("same event_id different type", func(t *testing.T) {
 		retired := buildRetiredEvent(t, rec, 0, "evt_conflict_0001")
-		got, err := store.Append(ctx, hash, retired)
-		requireErrIs(t, err, ErrIDConflict)
+		got, conflictErr := store.Append(ctx, hash, retired)
+		requireErrIs(t, conflictErr, ErrIDConflict)
 		if !reflect.DeepEqual(got, AppendResult{}) {
 			t.Fatalf("conflict returned non-zero result: %+v", got)
 		}
@@ -289,8 +276,8 @@ func TestFileStore_RejectsIDConflict(t *testing.T) {
 	t.Run("same event_id different project hash identity", func(t *testing.T) {
 		conflict := storeEvent(t, rec, "evt_conflict_0001")
 		conflict.ProjectIDHash = HashProjectID("other-project")
-		got, err := store.Append(ctx, hash, conflict)
-		requireErrIs(t, err, ErrIDConflict)
+		got, conflictErr := store.Append(ctx, hash, conflict)
+		requireErrIs(t, conflictErr, ErrIDConflict)
 		if !reflect.DeepEqual(got, AppendResult{}) {
 			t.Fatalf("conflict returned non-zero result: %+v", got)
 		}
@@ -341,8 +328,8 @@ func TestFileStore_RejectsLockConflict(t *testing.T) {
 		if gotLock := storeReadFile(t, lockPath); !bytes.Equal(gotLock, lockContent) {
 			t.Fatalf("busy operations modified the existing lock: %q", gotLock)
 		}
-		if _, err := os.Stat(lockPath); err != nil {
-			t.Fatalf("busy operation removed existing lock: %v", err)
+		if _, statErr := os.Stat(lockPath); statErr != nil {
+			t.Fatalf("busy operation removed existing lock: %v", statErr)
 		}
 
 		// Removing the manual lock restores normal operation and replay.
@@ -373,8 +360,8 @@ func TestFileStore_RejectsLockConflict(t *testing.T) {
 		if !reflect.DeepEqual(got, AppendResult{}) {
 			t.Fatalf("busy Append returned non-zero result: %+v", got)
 		}
-		if _, err := os.Stat(eventsPath); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("busy Append created events file (err=%v)", err)
+		if _, statErr := os.Stat(eventsPath); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("busy Append created events file (err=%v)", statErr)
 		}
 		if gotLock := storeReadFile(t, lockPath); !bytes.Equal(gotLock, lockContent) {
 			t.Fatal("busy Append modified existing lock")
@@ -408,14 +395,14 @@ func TestFileStore_RemainsValidAfterBusy(t *testing.T) {
 
 	requireNoError(t, os.WriteFile(lockPath, []byte("busy lock\n"), 0600))
 	for i := 0; i < 2; i++ {
-		events, err := store.Load(ctx, hash)
-		requireErrIs(t, err, ErrStoreBusy)
-		if events != nil {
-			t.Fatalf("busy Load returned events: %+v", events)
+		busyEvents, loadErr := store.Load(ctx, hash)
+		requireErrIs(t, loadErr, ErrStoreBusy)
+		if busyEvents != nil {
+			t.Fatalf("busy Load returned events: %+v", busyEvents)
 		}
 		rec := storeRecord(t, "evt_busy_0002", "Second task summary")
-		got, err := store.Append(ctx, hash, storeEvent(t, rec, "evt_busy_0002"))
-		requireErrIs(t, err, ErrStoreBusy)
+		got, appendErr := store.Append(ctx, hash, storeEvent(t, rec, "evt_busy_0002"))
+		requireErrIs(t, appendErr, ErrStoreBusy)
 		if !reflect.DeepEqual(got, AppendResult{}) {
 			t.Fatalf("busy Append returned non-zero result: %+v", got)
 		}
@@ -695,7 +682,10 @@ func TestFileStore_AppendErrorLeavesCorruptLogFailClosed(t *testing.T) {
 		faultStore := NewFileStore(root)
 		storeWithEventsFaults(faultStore, eventsPath, func(ff *faultFile) {
 			ff.writeFn = func(p []byte) (int, error) {
-				n, _ := ff.storeFile.Write(p[:10]) // write a partial corrupt residue
+				n, writeErr := ff.storeFile.Write(p[:10]) // write a partial corrupt residue
+				if writeErr != nil {
+					return n, writeErr
+				}
 				return n, errors.New("injected write failure")
 			}
 			ff.truncateFn = func(int64) error {
@@ -741,7 +731,10 @@ func TestFileStore_AppendErrorLeavesCorruptLogFailClosed(t *testing.T) {
 		faultStore := NewFileStore(root)
 		storeWithEventsFaults(faultStore, eventsPath, func(ff *faultFile) {
 			ff.writeFn = func(p []byte) (int, error) {
-				n, _ := ff.storeFile.Write(p[:10])
+				n, writeErr := ff.storeFile.Write(p[:10])
+				if writeErr != nil {
+					return n, writeErr
+				}
 				return n, errors.New("injected write failure")
 			}
 		})
@@ -804,7 +797,10 @@ func TestFileStore_AppendErrorLeavesCorruptLogFailClosed(t *testing.T) {
 		faultStore := NewFileStore(root)
 		storeWithEventsFaults(faultStore, eventsPath, func(ff *faultFile) {
 			ff.writeFn = func(p []byte) (int, error) {
-				n, _ := ff.storeFile.Write(p[:10])
+				n, writeErr := ff.storeFile.Write(p[:10])
+				if writeErr != nil {
+					return n, writeErr
+				}
 				return n, errors.New("injected write failure")
 			}
 		})
@@ -815,8 +811,8 @@ func TestFileStore_AppendErrorLeavesCorruptLogFailClosed(t *testing.T) {
 			t.Fatalf("failed Append returned non-zero result: %+v", res)
 		}
 		storeAssertNoLock(t, lockPath)
-		if _, err := os.Stat(eventsPath); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("failed first append left events file behind (err=%v)", err)
+		if _, statErr := os.Stat(eventsPath); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("failed first append left events file behind (err=%v)", statErr)
 		}
 		events, err := store.Load(ctx, hash)
 		requireNoError(t, err)
@@ -895,11 +891,11 @@ func TestFileStore_RespectsCanceledContext(t *testing.T) {
 	if !reflect.DeepEqual(res, AppendResult{}) {
 		t.Fatalf("canceled Append returned non-zero result: %+v", res)
 	}
-	if _, err := os.Stat(projectDir); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("canceled operations created project dir (err=%v)", err)
+	if _, statErr := os.Stat(projectDir); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("canceled operations created project dir (err=%v)", statErr)
 	}
-	if _, err := os.Stat(lockPath); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("canceled operations created lock (err=%v)", err)
+	if _, statErr := os.Stat(lockPath); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("canceled operations created lock (err=%v)", statErr)
 	}
 
 	// Existing committed log is untouched by canceled operations.

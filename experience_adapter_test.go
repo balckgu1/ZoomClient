@@ -83,14 +83,14 @@ func adapterNewEnv(t *testing.T) adapterEnv {
 	}
 }
 
-func (e adapterEnv) newService(t *testing.T, mode experience.Mode, maxPromptBytes int, store experience.EventStore) *experience.Service {
+func (e adapterEnv) newService(t *testing.T, mode experience.Mode, store experience.EventStore) *experience.Service {
 	t.Helper()
 	cfg := experience.Config{
 		Mode:           mode,
 		Dir:            e.dataDir,
 		RetentionDays:  30,
 		TopK:           3,
-		MaxPromptBytes: maxPromptBytes,
+		MaxPromptBytes: 2048,
 		ProjectID:      e.projectID,
 	}
 	deps := experience.Dependencies{
@@ -233,11 +233,15 @@ func adapterCaptureLogs(t *testing.T, fn func()) string {
 	core := zapcore.NewCore(encoder, zapcore.AddSync(&buf), zapcore.DebugLevel)
 	logger.Log = zap.New(core)
 	defer func() {
-		_ = logger.Log.Sync()
+		if err := logger.Log.Sync(); err != nil {
+			t.Errorf("sync adapter logs: %v", err)
+		}
 		logger.Log = old
 	}()
 	fn()
-	_ = logger.Log.Sync()
+	if err := logger.Log.Sync(); err != nil {
+		t.Fatalf("sync adapter logs: %v", err)
+	}
 	return buf.String()
 }
 
@@ -317,7 +321,7 @@ func TestPrepareExperienceReminder_OffModeNeverInjects(t *testing.T) {
 func TestPrepareExperienceReminder_ObserveNeverInjects(t *testing.T) {
 	t.Run("active hit exists but is never injected", func(t *testing.T) {
 		env := adapterNewEnv(t)
-		svc := env.newService(t, experience.ModeObserve, 2048, nil)
+		svc := env.newService(t, experience.ModeObserve, nil)
 		adapterSeed(t, svc, "evt_observe_0001", "Fix failing parser tests in observe mode")
 
 		pipeline := newTestPipeline()
@@ -355,7 +359,7 @@ func TestPrepareExperienceReminder_ObserveNeverInjects(t *testing.T) {
 	t.Run("observe does not call Recall on corrupt store", func(t *testing.T) {
 		env := adapterNewEnv(t)
 		adapterWriteCorruptStore(t, env)
-		svc := env.newService(t, experience.ModeObserve, 2048, nil)
+		svc := env.newService(t, experience.ModeObserve, nil)
 		if _, err := svc.Recall(context.Background(), experience.Query{
 			ProjectID: env.projectID,
 			Query:     "corrupt check",
@@ -386,7 +390,7 @@ func TestPrepareExperienceReminder_ObserveNeverInjects(t *testing.T) {
 
 func TestPrepareExperienceReminder_EnabledAddsOneShot(t *testing.T) {
 	env := adapterNewEnv(t)
-	svc := env.newService(t, experience.ModeEnabled, 2048, nil)
+	svc := env.newService(t, experience.ModeEnabled, nil)
 	adapterSeed(t, svc, "evt_enabled_0001", "Fix failing parser tests in adapter")
 
 	pipeline := newTestPipeline()
@@ -473,7 +477,7 @@ func TestPrepareExperienceReminder_EnabledAddsOneShot(t *testing.T) {
 func TestPrepareExperienceReminder_NoHitNoReminder(t *testing.T) {
 	t.Run("empty store", func(t *testing.T) {
 		env := adapterNewEnv(t)
-		svc := env.newService(t, experience.ModeEnabled, 2048, nil)
+		svc := env.newService(t, experience.ModeEnabled, nil)
 		pipeline := newTestPipeline()
 		sess := adapterSession(pipeline, svc, env.projectID, 2048)
 		taskText := "find matching experience"
@@ -496,7 +500,7 @@ func TestPrepareExperienceReminder_NoHitNoReminder(t *testing.T) {
 
 	t.Run("query matches no stored record", func(t *testing.T) {
 		env := adapterNewEnv(t)
-		svc := env.newService(t, experience.ModeEnabled, 2048, nil)
+		svc := env.newService(t, experience.ModeEnabled, nil)
 		adapterSeed(t, svc, "evt_nohit_0001", "Fix parser bug in tokenizer")
 		pipeline := newTestPipeline()
 		sess := adapterSession(pipeline, svc, env.projectID, 2048)
@@ -523,7 +527,7 @@ func TestPrepareExperienceReminder_RecallFailureContinuesWithoutInjection(t *tes
 	t.Run("corrupt store returns ErrCorruptStore", func(t *testing.T) {
 		env := adapterNewEnv(t)
 		adapterWriteCorruptStore(t, env)
-		svc := env.newService(t, experience.ModeEnabled, 2048, nil)
+		svc := env.newService(t, experience.ModeEnabled, nil)
 		taskText := "ADAPTER_CORRUPT_TASK_PRIVATE_4242"
 
 		if _, err := svc.Recall(context.Background(), experience.Query{
@@ -560,7 +564,7 @@ func TestPrepareExperienceReminder_RecallFailureContinuesWithoutInjection(t *tes
 		failing := &adapterFailingStore{
 			loadErr: fmt.Errorf("%w: %s", experience.ErrIO, privateDetail),
 		}
-		svc := env.newService(t, experience.ModeEnabled, 2048, failing)
+		svc := env.newService(t, experience.ModeEnabled, failing)
 		taskText := "ADAPTER_IO_TASK_PRIVATE_4243"
 
 		if _, err := svc.Recall(context.Background(), experience.Query{
@@ -595,7 +599,7 @@ func TestPrepareExperienceReminder_RecallFailureContinuesWithoutInjection(t *tes
 		env := adapterNewEnv(t)
 		privateDetail := "adapter-private-generic-detail-9002"
 		failing := &adapterFailingStore{loadErr: errors.New(privateDetail)}
-		svc := env.newService(t, experience.ModeEnabled, 2048, failing)
+		svc := env.newService(t, experience.ModeEnabled, failing)
 		taskText := "ADAPTER_GENERIC_TASK_PRIVATE_4244"
 
 		pipeline := newTestPipeline()
@@ -869,7 +873,7 @@ func TestInitializeExperienceService_ObserveEnabledAndStartupWarnings(t *testing
 
 func TestPrepareExperienceReminder_UsesConfiguredMaxPromptBytes(t *testing.T) {
 	env := adapterNewEnv(t)
-	svc := env.newService(t, experience.ModeEnabled, 2048, nil)
+	svc := env.newService(t, experience.ModeEnabled, nil)
 	adapterSeed(t, svc, "evt_budget_0001", "Fix parser budget behavior")
 	taskText := "parser budget"
 
@@ -971,10 +975,11 @@ func TestPrepareExperienceReminder_UsesConfiguredMaxPromptBytes(t *testing.T) {
 func TestPrepareExperienceReminder_NilGuards(t *testing.T) {
 	t.Run("nil context", func(t *testing.T) {
 		env := adapterNewEnv(t)
-		svc := env.newService(t, experience.ModeEnabled, 2048, nil)
+		svc := env.newService(t, experience.ModeEnabled, nil)
 		pipeline := newTestPipeline()
 		sess := adapterSession(pipeline, svc, env.projectID, 2048)
-		prepareExperienceReminder(nil, sess, "nil-context-task")
+		var ctx context.Context // Deliberately nil to exercise the guard.
+		prepareExperienceReminder(ctx, sess, "nil-context-task")
 		if reminders := adapterPipelineReminders(t, pipeline); len(reminders) != 0 {
 			t.Fatalf("nil context added reminders: %+v", reminders)
 		}
@@ -995,7 +1000,7 @@ func TestPrepareExperienceReminder_NilGuards(t *testing.T) {
 
 	t.Run("nil pipeline", func(t *testing.T) {
 		env := adapterNewEnv(t)
-		svc := env.newService(t, experience.ModeEnabled, 2048, nil)
+		svc := env.newService(t, experience.ModeEnabled, nil)
 		sess := &AgentSession{
 			Experience:          svc,
 			ExperienceProjectID: env.projectID,

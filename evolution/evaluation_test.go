@@ -344,10 +344,10 @@ func fakeEvaluateArm(
 	runner CaseRunner,
 	verifier Verifier,
 	request RunRequest,
-	episodes int,
 	trustedRunnerIDs []string,
 	trustedVerifierIDs []string,
 ) (fakeEvaluationOutcome, error) {
+	const episodes = 1
 	runnerInfo, err := runner.Info(ctx)
 	if err != nil {
 		return fakeEvaluationOutcome{}, err
@@ -637,7 +637,6 @@ func TestFakeEvaluation_IgnoresAgentSelfReport(t *testing.T) {
 			runner,
 			verifier,
 			request,
-			1,
 			[]string{"runner-safe"},
 			[]string{"verifier-safe"},
 		)
@@ -696,7 +695,6 @@ func TestFakeEvaluation_IgnoresAgentSelfReport(t *testing.T) {
 			replayRunner,
 			replayVerifier,
 			request,
-			1,
 			[]string{"runner-safe"},
 			[]string{"verifier-safe"},
 		)
@@ -726,7 +724,6 @@ func TestFakeEvaluation_IgnoresAgentSelfReport(t *testing.T) {
 			runner,
 			verifier,
 			reportTestRunRequest(),
-			1,
 			[]string{"runner-safe"},
 			[]string{"verifier-safe"},
 		)
@@ -835,7 +832,6 @@ func TestFakeEvaluation_FlagsTimeoutAndProtectedMutation(t *testing.T) {
 				runner,
 				verifier,
 				reportTestRunRequest(),
-				1,
 				[]string{"runner-safe"},
 				[]string{"verifier-safe"},
 			)
@@ -896,8 +892,8 @@ func TestDatasetSeparation_RejectsRoleAndHashMismatch(t *testing.T) {
 			reportTestValidSHA256,
 		)
 	}
-	if err := ValidateRunnerReport(decoded); err != nil {
-		t.Fatalf("ValidateRunnerReport(valid): %v", err)
+	if validationErr := ValidateRunnerReport(decoded); validationErr != nil {
+		t.Fatalf("ValidateRunnerReport(valid): %v", validationErr)
 	}
 
 	required := map[string]bool{
@@ -911,12 +907,12 @@ func TestDatasetSeparation_RejectsRoleAndHashMismatch(t *testing.T) {
 		}
 		t.Run(testCase.Name, func(t *testing.T) {
 			mutated := mutateReportJSON(t, rawJSON, testCase)
-			_, err := DecodeRunnerReport(mutated)
-			requireErrorIs(t, err, ErrInvalidCandidate)
+			_, decodeErr := DecodeRunnerReport(mutated)
+			requireErrorIs(t, decodeErr, ErrInvalidCandidate)
 
 			var report RunnerReport
-			if err := json.Unmarshal(mutated, &report); err != nil {
-				t.Fatalf("unmarshal validation fixture: %v", err)
+			if unmarshalErr := json.Unmarshal(mutated, &report); unmarshalErr != nil {
+				t.Fatalf("unmarshal validation fixture: %v", unmarshalErr)
 			}
 			requireErrorIs(t, ValidateRunnerReport(report), ErrInvalidCandidate)
 		})
@@ -934,8 +930,8 @@ func TestDatasetSeparation_RejectsRoleAndHashMismatch(t *testing.T) {
 	final.Dataset.ID = "final-main"
 	final.Dataset.Version = "2026.12-final"
 	final.ContentSHA256 = reportTestHash(t, final)
-	if err := ValidateRunnerReport(final); err != nil {
-		t.Fatalf("ValidateRunnerReport(valid final): %v", err)
+	if validationErr := ValidateRunnerReport(final); validationErr != nil {
+		t.Fatalf("ValidateRunnerReport(valid final): %v", validationErr)
 	}
 	finalJSON, err := json.Marshal(final)
 	if err != nil {
@@ -999,8 +995,8 @@ func TestDecodeRunnerReport_RejectsOversizedInput(t *testing.T) {
 		append([]byte(nil), rawJSON...),
 		bytes.Repeat([]byte(" "), maxRawReportJSONBytes-len(rawJSON))...,
 	)
-	if _, err := DecodeRunnerReport(exact); err != nil {
-		t.Fatalf("DecodeRunnerReport(%d bytes): %v", maxRawReportJSONBytes, err)
+	if _, decodeErr := DecodeRunnerReport(exact); decodeErr != nil {
+		t.Fatalf("DecodeRunnerReport(%d bytes): %v", maxRawReportJSONBytes, decodeErr)
 	}
 	oversized := append(append([]byte(nil), exact...), ' ')
 	_, err = DecodeRunnerReport(oversized)
@@ -1657,7 +1653,8 @@ func TestService_ImportReport_RespectsContextModeAndKillSwitch(t *testing.T) {
 		store := &reportImportStore{}
 		service := reportTestImportService(t, Config{}, store, &reportKillSwitch{})
 		report := reportTestForProject(t, fixture.ValidPromotion, service.projectHash)
-		_, err := service.ImportReport(nil, report)
+		var nilContext context.Context
+		_, err := service.ImportReport(nilContext, report)
 		requireErrorIs(t, err, ErrInvalidConfig)
 		if store.rawCalls != 0 {
 			t.Fatalf("nil context saved %d reports", store.rawCalls)

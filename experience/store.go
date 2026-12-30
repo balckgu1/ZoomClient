@@ -77,6 +77,22 @@ func corruptStore(detail string) error {
 	return fmt.Errorf("%w: %s", ErrCorruptStore, detail)
 }
 
+func (s *FileStore) removeIfPresent(path string) error {
+	err := s.ops.remove(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (s *FileStore) closeAndMaybeRemove(f storeFile, path string, remove bool) error {
+	closeErr := f.Close()
+	if !remove {
+		return closeErr
+	}
+	return errors.Join(closeErr, s.removeIfPresent(path))
+}
+
 // acquireLock creates the short-lived exclusive lock with O_CREATE|O_EXCL.
 // An existing lock immediately returns ErrStoreBusy; locks are never broken,
 // overwritten, or waited on.
@@ -91,12 +107,15 @@ func (s *FileStore) acquireLock(lockPath string) (func() error, error) {
 	content := fmt.Sprintf("%s pid=%d\n", time.Now().UTC().Format(time.RFC3339Nano), os.Getpid())
 	n, werr := f.Write([]byte(content))
 	if werr != nil || n != len(content) {
-		_ = f.Close()
-		_ = s.ops.remove(lockPath)
+		if cleanupErr := s.closeAndMaybeRemove(f, lockPath, true); cleanupErr != nil {
+			return nil, fmt.Errorf("%w: lock write failed and cleanup failed", ErrIO)
+		}
 		return nil, fmt.Errorf("%w: lock write failed", ErrIO)
 	}
 	if cerr := f.Close(); cerr != nil {
-		_ = s.ops.remove(lockPath)
+		if cleanupErr := s.removeIfPresent(lockPath); cleanupErr != nil {
+			return nil, fmt.Errorf("%w: lock close failed and cleanup failed", ErrIO)
+		}
 		return nil, fmt.Errorf("%w: lock close failed", ErrIO)
 	}
 	released := false
@@ -124,7 +143,7 @@ func (s *FileStore) Load(ctx context.Context, projectHash string) ([]Event, erro
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.ops.stat(projectDir); err != nil {
+	if _, err = s.ops.stat(projectDir); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
@@ -169,7 +188,7 @@ func (s *FileStore) loadLocked(ctx context.Context, eventsPath, projectHash stri
 	if len(raw) == 0 {
 		return state, nil
 	}
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return loadState{}, err
 	}
 	events, err := replayEvents(ctx, raw, projectHash)
@@ -218,7 +237,7 @@ func (s *FileStore) appendEvent(
 	if err != nil {
 		return AppendResult{}, err
 	}
-	if err := s.ops.mkdirAll(projectDir, 0700); err != nil {
+	if err = s.ops.mkdirAll(projectDir, 0700); err != nil {
 		return AppendResult{}, fmt.Errorf("%w: project dir create failed", ErrIO)
 	}
 	unlock, err := s.acquireLock(lockPath)
@@ -255,7 +274,7 @@ func (s *FileStore) appendLocked(
 	if err != nil {
 		return AppendResult{}, err
 	}
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return AppendResult{}, err
 	}
 
@@ -294,10 +313,10 @@ func (s *FileStore) appendLocked(
 	if candidate.ProjectIDHash != projectHash {
 		return AppendResult{}, fmt.Errorf("%w: event project hash mismatch", ErrInvalidCapture)
 	}
-	if err := validateEventStructure(candidate); err != nil {
+	if err = validateEventStructure(candidate); err != nil {
 		return AppendResult{}, fmt.Errorf("%w: invalid event", ErrInvalidCapture)
 	}
-	if err := validateAppendLifecycle(state.events, candidate); err != nil {
+	if err = validateAppendLifecycle(state.events, candidate); err != nil {
 		return AppendResult{}, err
 	}
 	line, err := EncodeCompactJSON(candidate)
@@ -305,7 +324,7 @@ func (s *FileStore) appendLocked(
 		return AppendResult{}, fmt.Errorf("%w: event encode failed", ErrInvalidCapture)
 	}
 	line = append(line, '\n')
-	if err := s.appendLine(eventsPath, line, state.rawLen, state.existed); err != nil {
+	if err = s.appendLine(eventsPath, line, state.rawLen, state.existed); err != nil {
 		return AppendResult{}, err
 	}
 	return AppendResult{Event: candidate, Record: recordForEvent(candidate), Idempotent: false}, nil
@@ -392,9 +411,8 @@ func (s *FileStore) appendLine(eventsPath string, line []byte, oldLen int64, exi
 		return fmt.Errorf("%w: events open failed", ErrIO)
 	}
 	if _, serr := f.Seek(0, io.SeekEnd); serr != nil {
-		_ = f.Close()
-		if !existed {
-			_ = s.ops.remove(eventsPath)
+		if cleanupErr := s.closeAndMaybeRemove(f, eventsPath, !existed); cleanupErr != nil {
+			return fmt.Errorf("%w: events seek failed and cleanup failed", ErrIO)
 		}
 		return fmt.Errorf("%w: events seek failed", ErrIO)
 	}

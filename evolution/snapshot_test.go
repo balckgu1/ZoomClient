@@ -60,7 +60,7 @@ func snapshotTestArtifact(kind ArtifactKind, name, content string) Artifact {
 	}
 }
 
-func snapshotTestVersion(t *testing.T, projectHash string, artifacts []Artifact) Version {
+func snapshotTestVersion(t *testing.T, artifacts []Artifact) Version {
 	t.Helper()
 	refs := make([]ArtifactRef, 0, len(artifacts))
 	for _, artifact := range artifacts {
@@ -74,7 +74,7 @@ func snapshotTestVersion(t *testing.T, projectHash string, artifacts []Artifact)
 	candidateSHA := snapshotTestSHA256("candidate")
 	version := Version{
 		SchemaVersion:        1,
-		ProjectIDHash:        projectHash,
+		ProjectIDHash:        snapshotTestProjectHash,
 		ParentVersionID:      "base",
 		CandidateID:          "cand_" + candidateSHA,
 		CandidateSHA256:      candidateSHA,
@@ -132,13 +132,22 @@ func snapshotTestTreeHash(t *testing.T, root string) string {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(hash, "%s\x00%o\x00", filepath.ToSlash(rel), info.Mode())
+		if _, writeErr := fmt.Fprintf(
+			hash,
+			"%s\x00%o\x00",
+			filepath.ToSlash(rel),
+			info.Mode(),
+		); writeErr != nil {
+			return writeErr
+		}
 		if info.Mode().IsRegular() {
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(hash, "%d\x00", len(data))
+			if _, writeErr := fmt.Fprintf(hash, "%d\x00", len(data)); writeErr != nil {
+				return writeErr
+			}
 			_, _ = hash.Write(data)
 		}
 		return nil
@@ -173,7 +182,7 @@ func TestSkillValidation_UsesExistingRegistryAndVetting(t *testing.T) {
 
 	const cleanContent = "---\nname: clean-skill\ndescription: Local review checklist\n---\n# Instructions\nInspect changed files and report findings.\n"
 	cleanArtifact := snapshotTestArtifact(ArtifactSkill, "clean-skill", cleanContent)
-	cleanVersion := snapshotTestVersion(t, snapshotTestProjectHash, []Artifact{cleanArtifact})
+	cleanVersion := snapshotTestVersion(t, []Artifact{cleanArtifact})
 	cleanRoot := t.TempDir()
 
 	snapshot, err := MaterializeSnapshot(
@@ -198,9 +207,11 @@ func TestSkillValidation_UsesExistingRegistryAndVetting(t *testing.T) {
 		t.Fatalf("SkillDir = %q, want %q", snapshot.SkillDir, wantSkillDir)
 	}
 	wantSkillPath := filepath.Join(wantSkillDir, "clean-skill", "SKILL.md")
-	if data, err := os.ReadFile(wantSkillPath); err != nil {
+	data, err := os.ReadFile(wantSkillPath)
+	if err != nil {
 		t.Fatalf("read materialized skill: %v", err)
-	} else if string(data) != cleanContent {
+	}
+	if string(data) != cleanContent {
 		t.Fatalf("materialized skill = %q, want %q", data, cleanContent)
 	}
 
@@ -291,7 +302,7 @@ func TestSkillValidation_UsesExistingRegistryAndVetting(t *testing.T) {
 	for _, testCase := range rejectedCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			artifact := snapshotTestArtifact(ArtifactSkill, testCase.artifactName, testCase.content)
-			version := snapshotTestVersion(t, snapshotTestProjectHash, []Artifact{artifact})
+			version := snapshotTestVersion(t, []Artifact{artifact})
 			if testCase.wantScanFlag >= 0 {
 				manifest, body, parseErr := skills.ParseSkillContent(testCase.content)
 				if parseErr != nil {
@@ -336,7 +347,7 @@ func TestSnapshot_MaterializesWithoutMutatingBase(t *testing.T) {
 	skillContent := "---\nname: review-helper\ndescription: Local review checklist\n---\n# Instructions\nInspect changed files and report findings.\n"
 	skill := snapshotTestArtifact(ArtifactSkill, "review-helper", skillContent)
 	artifacts := []Artifact{prompt, skill}
-	version := snapshotTestVersion(t, snapshotTestProjectHash, artifacts)
+	version := snapshotTestVersion(t, artifacts)
 
 	snapshot, err := MaterializeSnapshot(snapshotRoot, snapshotTestProjectHash, version, artifacts)
 	if err != nil {
@@ -370,9 +381,11 @@ func TestSnapshot_MaterializesWithoutMutatingBase(t *testing.T) {
 	}
 
 	skillPath := filepath.Join(wantSkillDir, "review-helper", "SKILL.md")
-	if data, err := os.ReadFile(skillPath); err != nil {
+	data, err := os.ReadFile(skillPath)
+	if err != nil {
 		t.Fatalf("read snapshot skill: %v", err)
-	} else if string(data) != skillContent {
+	}
+	if string(data) != skillContent {
 		t.Fatalf("snapshot skill = %q, want %q", data, skillContent)
 	}
 
@@ -424,7 +437,7 @@ func TestSnapshot_RejectsPermissiveSnapshotAncestors(t *testing.T) {
 		"prompt-guidance",
 		"Check results carefully.\n",
 	)
-	version := snapshotTestVersion(t, snapshotTestProjectHash, []Artifact{artifact})
+	version := snapshotTestVersion(t, []Artifact{artifact})
 
 	tests := []struct {
 		name      string
@@ -503,7 +516,7 @@ func TestSnapshot_FailsClosedOnArtifactHashMismatch(t *testing.T) {
 	skillContent := "---\nname: review-helper\ndescription: Local review checklist\n---\n# Instructions\nInspect changed files.\n"
 	skill := snapshotTestArtifact(ArtifactSkill, "review-helper", skillContent)
 	cleanArtifacts := []Artifact{prompt, skill}
-	cleanVersion := snapshotTestVersion(t, snapshotTestProjectHash, cleanArtifacts)
+	cleanVersion := snapshotTestVersion(t, cleanArtifacts)
 
 	tests := []struct {
 		name            string

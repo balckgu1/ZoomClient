@@ -63,7 +63,7 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 			workspaceDir: deps.WorkspaceDir,
 		}, nil
 	}
-	if err := validateProjectID(norm.ProjectID); err != nil {
+	if err = validateProjectID(norm.ProjectID); err != nil {
 		return nil, err
 	}
 	resolvedDir, err := ResolveDataDir(deps.WorkspaceDir, norm.Dir)
@@ -158,7 +158,7 @@ func (s *Service) Capture(ctx context.Context, input CaptureInput) (Record, erro
 	if err != nil {
 		return Record{}, err
 	}
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return Record{}, err
 	}
 	proj := s.project(events)
@@ -166,10 +166,11 @@ func (s *Service) Capture(ctx context.Context, input CaptureInput) (Record, erro
 	if existing, ok := proj.eventsByID[normalized.EventID]; ok {
 		// Existing EventID is routed through Append so the store decides between
 		// idempotent retry and ErrIDConflict; active-content dedupe must not mask it.
-		if err := ctx.Err(); err != nil {
+		if err = ctx.Err(); err != nil {
 			return Record{}, err
 		}
-		res, err := s.store.Append(ctx, s.projectHash, event)
+		var res AppendResult
+		res, err = s.store.Append(ctx, s.projectHash, event)
 		if err != nil {
 			return Record{}, err
 		}
@@ -184,7 +185,7 @@ func (s *Service) Capture(ctx context.Context, input CaptureInput) (Record, erro
 		return cloneRecord(existing), nil
 	}
 
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return Record{}, err
 	}
 	var res AppendResult
@@ -395,7 +396,7 @@ func (s *Service) Retire(ctx context.Context, id string, reason RetireReason, ac
 	if err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return err
 	}
 	proj := s.project(events)
@@ -408,10 +409,10 @@ func (s *Service) Retire(ctx context.Context, id string, reason RetireReason, ac
 	if err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := s.store.Append(ctx, s.projectHash, event); err != nil {
+	if _, err = s.store.Append(ctx, s.projectHash, event); err != nil {
 		return err
 	}
 	return nil
@@ -448,21 +449,23 @@ func (s *Service) Supersede(ctx context.Context, oldID string, next CaptureInput
 	if err != nil {
 		return Record{}, err
 	}
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return Record{}, err
 	}
 	proj := s.project(events)
 
 	if existing, ok := proj.eventsByID[normalized.EventID]; ok {
 		oldSHA := proj.allHashes[oldID]
-		candidate, err := s.newSupersededEvent(normalized.EventID, oldID, oldSHA, replacement, now)
+		var candidate Event
+		candidate, err = s.newSupersededEvent(normalized.EventID, oldID, oldSHA, replacement, now)
 		if err != nil {
 			return Record{}, err
 		}
-		if err := ctx.Err(); err != nil {
+		if err = ctx.Err(); err != nil {
 			return Record{}, err
 		}
-		res, err := s.store.Append(ctx, s.projectHash, candidate)
+		var res AppendResult
+		res, err = s.store.Append(ctx, s.projectHash, candidate)
 		if err != nil {
 			return Record{}, err
 		}
@@ -481,7 +484,7 @@ func (s *Service) Supersede(ctx context.Context, oldID string, next CaptureInput
 	if err != nil {
 		return Record{}, err
 	}
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return Record{}, err
 	}
 	res, err := s.store.Append(ctx, s.projectHash, candidate)

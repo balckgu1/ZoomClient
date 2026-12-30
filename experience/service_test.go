@@ -191,9 +191,9 @@ func serviceConfigIn(dir string, mode Mode, projectID string) Config {
 	}
 }
 
-func serviceConfig(t *testing.T, mode Mode, projectID string) Config {
+func serviceConfig(t *testing.T) Config {
 	t.Helper()
-	return serviceConfigIn(t.TempDir(), mode, projectID)
+	return serviceConfigIn(t.TempDir(), ModeEnabled, "project-alpha")
 }
 
 func serviceDeps(clock *serviceClock, ids *serviceIDGen, scanner SecretScanner, ks KillSwitch, store EventStore) Dependencies {
@@ -217,12 +217,10 @@ func newServiceForTest(t *testing.T, cfg Config, deps Dependencies) *Service {
 	return svc
 }
 
-func serviceInput(eventID, taskClass, summary string, tags []string) CaptureInput {
+func serviceInput(eventID, summary string, tags []string) CaptureInput {
 	in := validInput()
 	in.EventID = eventID
-	if taskClass != "" {
-		in.TaskClass = taskClass
-	}
+	in.TaskClass = "bugfix"
 	if summary != "" {
 		in.TaskSummary = summary
 	}
@@ -243,7 +241,7 @@ func serviceRecordedFakeEvent(rec Record, eventID string) Event {
 	}
 }
 
-func serviceBuildRecord(t *testing.T, projectID, eventID, taskClass, summary string, tags []string) Record {
+func serviceBuildRecord(t *testing.T, projectID, eventID, summary string, tags []string) Record {
 	t.Helper()
 	cfg := Config{
 		Mode:           ModeEnabled,
@@ -253,7 +251,7 @@ func serviceBuildRecord(t *testing.T, projectID, eventID, taskClass, summary str
 		MaxPromptBytes: 2048,
 		ProjectID:      projectID,
 	}
-	in := serviceInput(eventID, taskClass, summary, tags)
+	in := serviceInput(eventID, summary, tags)
 	_, rec, err := ValidateCaptureInput(cfg, fixedNow, &serviceIDGen{}, allowAllScanner{}, in)
 	requireNoError(t, err)
 	return rec
@@ -479,7 +477,7 @@ func TestService_CaptureRequiresExplicitOutcome(t *testing.T) {
 	})
 
 	t.Run("validation failure leaves existing log bytes unchanged", func(t *testing.T) {
-		in := serviceInput("evt_svc_valid_0001", "bugfix", "Valid baseline task", nil)
+		in := serviceInput("evt_svc_valid_0001", "Valid baseline task", nil)
 		if _, err := svc.Capture(ctx, in); err != nil {
 			t.Fatalf("baseline Capture: %v", err)
 		}
@@ -499,14 +497,14 @@ func TestService_CaptureDedupesActiveContent(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("new EventID with same active content returns copy without append", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		_, eventsPath, _ := storePaths(cfg.Dir, hash)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, NewFileStore(cfg.Dir)))
 
-		inA := serviceInput("evt_svc_dup_0001", "bugfix", "Fix parser build", []string{"go", "build"})
+		inA := serviceInput("evt_svc_dup_0001", "Fix parser build", []string{"go", "build"})
 		recA, err := svc.Capture(ctx, inA)
 		requireNoError(t, err)
 		if recA.ID != ComputeRecordID(hash, "evt_svc_dup_0001") {
@@ -518,7 +516,7 @@ func TestService_CaptureDedupesActiveContent(t *testing.T) {
 		}
 
 		clock.advance(time.Hour)
-		inB := serviceInput("evt_svc_dup_0002", "bugfix", "Fix parser build", []string{"go", "build"})
+		inB := serviceInput("evt_svc_dup_0002", "Fix parser build", []string{"go", "build"})
 		recB, err := svc.Capture(ctx, inB)
 		requireNoError(t, err)
 		if !reflect.DeepEqual(recB, recA) {
@@ -550,14 +548,14 @@ func TestService_CaptureDedupesActiveContent(t *testing.T) {
 	})
 
 	t.Run("active-content dedupe returns deep copy of in-memory record", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
-		recA := serviceBuildRecord(t, "project-alpha", "evt_svc_copy_0001", "bugfix", "Fix parser build", []string{"go", "build"})
+		recA := serviceBuildRecord(t, "project-alpha", "evt_svc_copy_0001", "Fix parser build", []string{"go", "build"})
 		fake := &serviceFakeStore{events: []Event{serviceRecordedFakeEvent(recA, "evt_svc_copy_0001")}}
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, fake))
 
-		inB := serviceInput("evt_svc_copy_0002", "bugfix", "Fix parser build", []string{"go", "build"})
+		inB := serviceInput("evt_svc_copy_0002", "Fix parser build", []string{"go", "build"})
 		recCopy, err := svc.Capture(ctx, inB)
 		requireNoError(t, err)
 		if !reflect.DeepEqual(recCopy, recA) {
@@ -580,17 +578,17 @@ func TestService_CaptureDedupesActiveContent(t *testing.T) {
 	})
 
 	t.Run("expired active content with new EventID appends a new record", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		_, eventsPath, _ := storePaths(cfg.Dir, hash)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, NewFileStore(cfg.Dir)))
 
-		recA, err := svc.Capture(ctx, serviceInput("evt_svc_exp_0001", "bugfix", "Expiring semantic content", nil))
+		recA, err := svc.Capture(ctx, serviceInput("evt_svc_exp_0001", "Expiring semantic content", nil))
 		requireNoError(t, err)
 		clock.advance(31 * 24 * time.Hour)
-		recB, err := svc.Capture(ctx, serviceInput("evt_svc_exp_0002", "bugfix", "Expiring semantic content", nil))
+		recB, err := svc.Capture(ctx, serviceInput("evt_svc_exp_0002", "Expiring semantic content", nil))
 		requireNoError(t, err)
 		if recB.ID == recA.ID || recB.ID != ComputeRecordID(hash, "evt_svc_exp_0002") {
 			t.Fatalf("expired content was not re-captured: A=%q B=%q", recA.ID, recB.ID)
@@ -611,14 +609,14 @@ func TestService_CaptureDedupesActiveContent(t *testing.T) {
 	})
 
 	t.Run("existing EventID retry is idempotent and returns original record", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		_, eventsPath, _ := storePaths(cfg.Dir, hash)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, NewFileStore(cfg.Dir)))
 
-		in := serviceInput("evt_svc_retry_0001", "bugfix", "Retry task summary", nil)
+		in := serviceInput("evt_svc_retry_0001", "Retry task summary", nil)
 		recA, err := svc.Capture(ctx, in)
 		requireNoError(t, err)
 		before := storeReadFile(t, eventsPath)
@@ -637,17 +635,17 @@ func TestService_CaptureDedupesActiveContent(t *testing.T) {
 	})
 
 	t.Run("existing EventID conflict is not masked by active-content dedupe", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		_, eventsPath, _ := storePaths(cfg.Dir, hash)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, NewFileStore(cfg.Dir)))
 
-		if _, err := svc.Capture(ctx, serviceInput("evt_svc_mask_0001", "bugfix", "Task content alpha", nil)); err != nil {
+		if _, err := svc.Capture(ctx, serviceInput("evt_svc_mask_0001", "Task content alpha", nil)); err != nil {
 			t.Fatalf("capture alpha: %v", err)
 		}
-		if _, err := svc.Capture(ctx, serviceInput("evt_svc_mask_0002", "bugfix", "Task content beta", nil)); err != nil {
+		if _, err := svc.Capture(ctx, serviceInput("evt_svc_mask_0002", "Task content beta", nil)); err != nil {
 			t.Fatalf("capture beta: %v", err)
 		}
 		before := storeReadFile(t, eventsPath)
@@ -656,7 +654,7 @@ func TestService_CaptureDedupesActiveContent(t *testing.T) {
 		}
 
 		// EventID belongs to alpha's event, but content matches beta's active record.
-		rec, err := svc.Capture(ctx, serviceInput("evt_svc_mask_0001", "bugfix", "Task content beta", nil))
+		rec, err := svc.Capture(ctx, serviceInput("evt_svc_mask_0001", "Task content beta", nil))
 		requireErrIs(t, err, ErrIDConflict)
 		if !reflect.DeepEqual(rec, Record{}) {
 			t.Fatalf("ID conflict returned non-zero record: %+v", rec)
@@ -667,17 +665,17 @@ func TestService_CaptureDedupesActiveContent(t *testing.T) {
 	})
 
 	t.Run("retired content is not active-content deduped", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		_, eventsPath, _ := storePaths(cfg.Dir, hash)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, NewFileStore(cfg.Dir)))
 
-		recA, err := svc.Capture(ctx, serviceInput("evt_svc_ret_0001", "bugfix", "Retired but recaptured", nil))
+		recA, err := svc.Capture(ctx, serviceInput("evt_svc_ret_0001", "Retired but recaptured", nil))
 		requireNoError(t, err)
 		requireNoError(t, svc.Retire(ctx, recA.ID, RetireUserRequest, ActorHuman))
-		recB, err := svc.Capture(ctx, serviceInput("evt_svc_ret_0002", "bugfix", "Retired but recaptured", nil))
+		recB, err := svc.Capture(ctx, serviceInput("evt_svc_ret_0002", "Retired but recaptured", nil))
 		requireNoError(t, err)
 		if recB.ID == recA.ID || recB.ID != ComputeRecordID(hash, "evt_svc_ret_0002") {
 			t.Fatalf("retired content was wrongly deduped: A=%q B=%q", recA.ID, recB.ID)
@@ -692,7 +690,7 @@ func TestService_CaptureConcurrentActiveContentDedupeIsAtomic(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+	cfg := serviceConfig(t)
 	hash := HashProjectID(cfg.ProjectID)
 	_, eventsPath, _ := storePaths(cfg.Dir, hash)
 	realStore := NewFileStore(cfg.Dir)
@@ -720,13 +718,11 @@ func TestService_CaptureConcurrentActiveContentDedupeIsAtomic(t *testing.T) {
 	inputs := []CaptureInput{
 		serviceInput(
 			"evt_svc_atomic_0001",
-			"bugfix",
 			"Concurrent active content",
 			[]string{"go", "race"},
 		),
 		serviceInput(
 			"evt_svc_atomic_0002",
-			"bugfix",
 			"Concurrent active content",
 			[]string{"go", "race"},
 		),
@@ -805,7 +801,7 @@ func TestService_NoForbiddenSentinelInStore(t *testing.T) {
 	sentinels := loadSecretSentinels(t)
 
 	t.Run("fixture secrets rejected before store access", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		fake := &serviceFakeStore{}
@@ -833,7 +829,7 @@ func TestService_NoForbiddenSentinelInStore(t *testing.T) {
 	})
 
 	t.Run("real store contains no sentinel text and no raw project ID", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		_, eventsPath, _ := storePaths(cfg.Dir, hash)
 		clock := &serviceClock{now: fixedNow}
@@ -841,7 +837,7 @@ func TestService_NoForbiddenSentinelInStore(t *testing.T) {
 		// nil Store exercises NewFileStore(cfg.Dir) default construction.
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, NewSecretScanner(), nil, nil))
 
-		rec, err := svc.Capture(ctx, serviceInput("evt_svc_clean_0001", "bugfix", "Benign task summary", nil))
+		rec, err := svc.Capture(ctx, serviceInput("evt_svc_clean_0001", "Benign task summary", nil))
 		requireNoError(t, err)
 		raw := storeReadFile(t, eventsPath)
 		if bytes.Contains(raw, []byte(cfg.ProjectID)) {
@@ -898,7 +894,7 @@ func TestService_EnforcesProjectIsolation(t *testing.T) {
 	validID := "exp_" + strings.Repeat("a", 32)
 
 	t.Run("scope mismatch rejected without store or kill switch access", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		fake := &serviceFakeStore{}
@@ -942,9 +938,9 @@ func TestService_EnforcesProjectIsolation(t *testing.T) {
 		svcA := newServiceForTest(t, cfgA, serviceDeps(clockA, idsA, allowAllScanner{}, nil, sharedStore))
 		svcB := newServiceForTest(t, cfgB, serviceDeps(clockB, idsB, allowAllScanner{}, nil, sharedStore))
 
-		recA, err := svcA.Capture(ctx, serviceInput("evt_iso_0001", "bugfix", "Alpha task", nil))
+		recA, err := svcA.Capture(ctx, serviceInput("evt_iso_0001", "Alpha task", nil))
 		requireNoError(t, err)
-		recB, err := svcB.Capture(ctx, serviceInput("evt_iso_0001", "bugfix", "Beta task", nil))
+		recB, err := svcB.Capture(ctx, serviceInput("evt_iso_0001", "Beta task", nil))
 		requireNoError(t, err)
 		if recA.ID == recB.ID {
 			t.Fatal("same event id in different projects produced same record id")
@@ -991,10 +987,10 @@ func TestService_EnforcesProjectIsolation(t *testing.T) {
 	})
 
 	t.Run("projection filters foreign project events from a mixed store", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID("project-alpha")
-		recA := serviceBuildRecord(t, "project-alpha", "evt_mix_a_0001", "bugfix", "Alpha mixed task", nil)
-		recB := serviceBuildRecord(t, "project-beta", "evt_mix_b_0001", "bugfix", "Beta mixed task", nil)
+		recA := serviceBuildRecord(t, "project-alpha", "evt_mix_a_0001", "Alpha mixed task", nil)
+		recB := serviceBuildRecord(t, "project-beta", "evt_mix_b_0001", "Beta mixed task", nil)
 		fake := &serviceFakeStore{events: []Event{
 			serviceRecordedFakeEvent(recB, "evt_mix_b_0001"),
 			serviceRecordedFakeEvent(recA, "evt_mix_a_0001"),
@@ -1123,25 +1119,25 @@ func TestService_RejectsWildcardProjectID(t *testing.T) {
 
 func TestService_FiltersExpiredRetiredSuperseded(t *testing.T) {
 	ctx := context.Background()
-	cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+	cfg := serviceConfig(t)
 	hash := HashProjectID(cfg.ProjectID)
 	_, eventsPath, _ := storePaths(cfg.Dir, hash)
 	clock := &serviceClock{now: fixedNow}
 	ids := &serviceIDGen{}
 	svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, NewFileStore(cfg.Dir)))
 
-	recExpired, err := svc.Capture(ctx, serviceInput("evt_life_exp_0001", "bugfix", "Expired record summary", nil))
+	recExpired, err := svc.Capture(ctx, serviceInput("evt_life_exp_0001", "Expired record summary", nil))
 	requireNoError(t, err)
 	firstBytes := storeReadFile(t, eventsPath)
 
 	// Move past the 30-day retention window so recExpired is expired.
 	clock.now = fixedNow.Add(31 * 24 * time.Hour)
 
-	recOld, err := svc.Capture(ctx, serviceInput("evt_life_old_0001", "bugfix", "Old to supersede", nil))
+	recOld, err := svc.Capture(ctx, serviceInput("evt_life_old_0001", "Old to supersede", nil))
 	requireNoError(t, err)
 	oldSnapshot := storeReadFile(t, eventsPath)
 
-	next := serviceInput("evt_life_new_0001", "bugfix", "Replacement record", nil)
+	next := serviceInput("evt_life_new_0001", "Replacement record", nil)
 	recReplacement, err := svc.Supersede(ctx, recOld.ID, next)
 	requireNoError(t, err)
 	if recReplacement.ID != ComputeRecordID(hash, "evt_life_new_0001") {
@@ -1151,11 +1147,11 @@ func TestService_FiltersExpiredRetiredSuperseded(t *testing.T) {
 		t.Fatalf("replacement summary = %q", recReplacement.TaskSummary)
 	}
 
-	recRetired, err := svc.Capture(ctx, serviceInput("evt_life_retired_0001", "bugfix", "Retired record summary", nil))
+	recRetired, err := svc.Capture(ctx, serviceInput("evt_life_retired_0001", "Retired record summary", nil))
 	requireNoError(t, err)
 	requireNoError(t, svc.Retire(ctx, recRetired.ID, RetireUserRequest, ActorHuman))
 
-	recActive, err := svc.Capture(ctx, serviceInput("evt_life_active_0001", "bugfix", "Active record summary", nil))
+	recActive, err := svc.Capture(ctx, serviceInput("evt_life_active_0001", "Active record summary", nil))
 	requireNoError(t, err)
 
 	raw := storeReadFile(t, eventsPath)
@@ -1230,7 +1226,7 @@ func TestService_FiltersExpiredRetiredSuperseded(t *testing.T) {
 	if err := svc.Retire(ctx, recExpired.ID, RetireUserRequest, ActorHuman); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Retire expired target error = %v, want ErrNotFound", err)
 	}
-	if rec, err := svc.Supersede(ctx, recExpired.ID, serviceInput("evt_life_exp_sup_0001", "bugfix", "Never appended", nil)); !errors.Is(err, ErrNotFound) || !reflect.DeepEqual(rec, Record{}) {
+	if rec, err := svc.Supersede(ctx, recExpired.ID, serviceInput("evt_life_exp_sup_0001", "Never appended", nil)); !errors.Is(err, ErrNotFound) || !reflect.DeepEqual(rec, Record{}) {
 		t.Fatalf("Supersede expired target = (%+v, %v), want zero, ErrNotFound", rec, err)
 	}
 	if !bytes.Equal(storeReadFile(t, eventsPath), raw) {
@@ -1244,7 +1240,7 @@ func TestService_RecallProducesDeterministicOrderAndTopK(t *testing.T) {
 	ids := &serviceIDGen{}
 
 	t.Run("scoring formula, topK, tag dedupe and no hits", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		expires := fixedNow.Add(30 * 24 * time.Hour)
 		recordR1 := serviceHandcraftedRecord(serviceHexID(1), strings.Repeat("1", 64), "bugfix", "Fix parser build", []string{"build", "go"}, expires, hash)
@@ -1331,7 +1327,7 @@ func TestService_RecallProducesDeterministicOrderAndTopK(t *testing.T) {
 	})
 
 	t.Run("ties sort by content_sha256 ascending then id ascending", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		expires := fixedNow.Add(30 * 24 * time.Hour)
 		recX := serviceHandcraftedRecord("exp_ffffffffffffffffffffffffffffffff", strings.Repeat("a", 64), "bugfix", "one", []string{"go"}, expires, hash)
@@ -1369,20 +1365,20 @@ func TestService_GetReturnsOnlyActiveInRequestedOrder(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("active records returned in first-request order with dedupe", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, NewFileStore(cfg.Dir)))
 
-		recA, err := svc.Capture(ctx, serviceInput("evt_get_0001", "bugfix", "Get record A", nil))
+		recA, err := svc.Capture(ctx, serviceInput("evt_get_0001", "Get record A", nil))
 		requireNoError(t, err)
-		recB, err := svc.Capture(ctx, serviceInput("evt_get_0002", "bugfix", "Get record B", nil))
+		recB, err := svc.Capture(ctx, serviceInput("evt_get_0002", "Get record B", nil))
 		requireNoError(t, err)
-		recC, err := svc.Capture(ctx, serviceInput("evt_get_0003", "bugfix", "Get record C", nil))
+		recC, err := svc.Capture(ctx, serviceInput("evt_get_0003", "Get record C", nil))
 		requireNoError(t, err)
 		requireNoError(t, svc.Retire(ctx, recB.ID, RetireUserRequest, ActorHuman))
-		recCReplacement, err := svc.Supersede(ctx, recC.ID, serviceInput("evt_get_0004", "bugfix", "Get record C replacement", nil))
+		recCReplacement, err := svc.Supersede(ctx, recC.ID, serviceInput("evt_get_0004", "Get record C replacement", nil))
 		requireNoError(t, err)
 
 		clock.calls = 0
@@ -1410,9 +1406,9 @@ func TestService_GetReturnsOnlyActiveInRequestedOrder(t *testing.T) {
 			"superseded": recC.ID,
 			"missing":    "exp_" + strings.Repeat("f", 32),
 		} {
-			records, err := svc.Get(ctx, "project-alpha", []string{id})
-			if !errors.Is(err, ErrNotFound) || records != nil {
-				t.Fatalf("Get %s = (%+v, %v), want nil, ErrNotFound", name, records, err)
+			gotRecords, getErr := svc.Get(ctx, "project-alpha", []string{id})
+			if !errors.Is(getErr, ErrNotFound) || gotRecords != nil {
+				t.Fatalf("Get %s = (%+v, %v), want nil, ErrNotFound", name, gotRecords, getErr)
 			}
 		}
 		records, err = svc.Get(ctx, "project-alpha", []string{recA.ID, "exp_" + strings.Repeat("f", 32)})
@@ -1425,7 +1421,7 @@ func TestService_GetReturnsOnlyActiveInRequestedOrder(t *testing.T) {
 	})
 
 	t.Run("empty and malformed Get IDs rejected without store access", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		fake := &serviceFakeStore{}
@@ -1472,7 +1468,7 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 	ctx := context.Background()
 
 	t.Run("active file kill switch", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		svc := newServiceForTest(
@@ -1482,7 +1478,7 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 		)
 		rec, err := svc.Capture(
 			ctx,
-			serviceInput("evt_inspect_file_0001", "bugfix", "File switch record", nil),
+			serviceInput("evt_inspect_file_0001", "File switch record", nil),
 		)
 		requireNoError(t, err)
 		beforeLog := serviceRawLog(t, cfg)
@@ -1515,7 +1511,7 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 	})
 
 	t.Run("active injected kill switch", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		fake := &serviceFakeStore{}
@@ -1527,7 +1523,7 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 		)
 		rec, err := svc.Capture(
 			ctx,
-			serviceInput("evt_inspect_injected_0001", "bugfix", "Injected switch record", nil),
+			serviceInput("evt_inspect_injected_0001", "Injected switch record", nil),
 		)
 		requireNoError(t, err)
 		ks.calls = 0
@@ -1588,7 +1584,7 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 	})
 
 	t.Run("project and ID validation without dependency access", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		fake := &serviceFakeStore{}
@@ -1640,7 +1636,7 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 	})
 
 	t.Run("projection preserves order and filters lifecycle", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		fake := &serviceFakeStore{}
@@ -1651,24 +1647,24 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 		)
 		recA, err := svc.Capture(
 			ctx,
-			serviceInput("evt_inspect_record_a", "bugfix", "Inspect record A", nil),
+			serviceInput("evt_inspect_record_a", "Inspect record A", nil),
 		)
 		requireNoError(t, err)
 		recB, err := svc.Capture(
 			ctx,
-			serviceInput("evt_inspect_record_b", "bugfix", "Inspect record B", nil),
+			serviceInput("evt_inspect_record_b", "Inspect record B", nil),
 		)
 		requireNoError(t, err)
 		recC, err := svc.Capture(
 			ctx,
-			serviceInput("evt_inspect_record_c", "bugfix", "Inspect record C", nil),
+			serviceInput("evt_inspect_record_c", "Inspect record C", nil),
 		)
 		requireNoError(t, err)
 		requireNoError(t, svc.Retire(ctx, recB.ID, RetireUserRequest, ActorHuman))
 		replacement, err := svc.Supersede(
 			ctx,
 			recC.ID,
-			serviceInput("evt_inspect_record_d", "bugfix", "Inspect replacement D", nil),
+			serviceInput("evt_inspect_record_d", "Inspect replacement D", nil),
 		)
 		requireNoError(t, err)
 		eventCount := len(fake.events)
@@ -1695,10 +1691,10 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 			{name: "superseded", id: recC.ID},
 			{name: "missing", id: "exp_" + strings.Repeat("f", 32)},
 		} {
-			records, err := svc.InspectRecords(ctx, "project-alpha", []string{testCase.id})
-			requireErrIs(t, err, ErrNotFound)
-			if records != nil {
-				t.Fatalf("InspectRecords %s returned %+v", testCase.name, records)
+			gotRecords, inspectErr := svc.InspectRecords(ctx, "project-alpha", []string{testCase.id})
+			requireErrIs(t, inspectErr, ErrNotFound)
+			if gotRecords != nil {
+				t.Fatalf("InspectRecords %s returned %+v", testCase.name, gotRecords)
 			}
 		}
 		records, err = svc.InspectRecords(
@@ -1716,7 +1712,7 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 	})
 
 	t.Run("expired record rejected", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		fake := &serviceFakeStore{}
@@ -1727,7 +1723,7 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 		)
 		rec, err := svc.Capture(
 			ctx,
-			serviceInput("evt_inspect_expired_0001", "bugfix", "Expired record", nil),
+			serviceInput("evt_inspect_expired_0001", "Expired record", nil),
 		)
 		requireNoError(t, err)
 		clock.advance(30 * 24 * time.Hour)
@@ -1740,12 +1736,11 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 	})
 
 	t.Run("context cancellation before and after store work", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		rec := serviceBuildRecord(
 			t,
 			"project-alpha",
 			"evt_inspect_context_0001",
-			"bugfix",
 			"Context record",
 			nil,
 		)
@@ -1771,7 +1766,7 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 			"project-alpha",
 			[]string{rec.ID},
 		)
-		if err != context.Canceled || records != nil {
+		if !errors.Is(err, context.Canceled) || records != nil {
 			t.Fatalf("pre-canceled InspectRecords = (%+v, %v)", records, err)
 		}
 		if preStore.loadCalls != 0 || preClock.calls != 0 {
@@ -1805,7 +1800,7 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 			"project-alpha",
 			[]string{rec.ID},
 		)
-		if err != context.Canceled || records != nil {
+		if !errors.Is(err, context.Canceled) || records != nil {
 			t.Fatalf("post-load canceled InspectRecords = (%+v, %v)", records, err)
 		}
 		if baseStore.loadCalls != 1 {
@@ -1816,9 +1811,9 @@ func TestService_InspectRecordsIgnoresKillSwitchAndEnforcesBoundaries(t *testing
 
 func TestService_WriteFailureDoesNotAdvance(t *testing.T) {
 	ctx := context.Background()
-	cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+	cfg := serviceConfig(t)
 	hash := HashProjectID(cfg.ProjectID)
-	recExisting := serviceBuildRecord(t, "project-alpha", "evt_fail_existing_0001", "bugfix", "Existing committed task", nil)
+	recExisting := serviceBuildRecord(t, "project-alpha", "evt_fail_existing_0001", "Existing committed task", nil)
 	if recExisting.ProjectIDHash != hash {
 		t.Fatal("test setup: hash mismatch")
 	}
@@ -1832,7 +1827,7 @@ func TestService_WriteFailureDoesNotAdvance(t *testing.T) {
 		ids := &serviceIDGen{}
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, fake))
 
-		rec, err := svc.Capture(ctx, serviceInput("evt_fail_new_0001", "bugfix", "Should not commit capture", nil))
+		rec, err := svc.Capture(ctx, serviceInput("evt_fail_new_0001", "Should not commit capture", nil))
 		requireErrIs(t, err, ErrIO)
 		if !reflect.DeepEqual(rec, Record{}) {
 			t.Fatalf("failed Capture returned non-zero record: %+v", rec)
@@ -1847,7 +1842,7 @@ func TestService_WriteFailureDoesNotAdvance(t *testing.T) {
 			t.Fatalf("fake store advanced after failed Retire: %d events", len(fake.events))
 		}
 
-		rec, err = svc.Supersede(ctx, recExisting.ID, serviceInput("evt_fail_sup_0001", "bugfix", "Should not commit supersede", nil))
+		rec, err = svc.Supersede(ctx, recExisting.ID, serviceInput("evt_fail_sup_0001", "Should not commit supersede", nil))
 		requireErrIs(t, err, ErrIO)
 		if !reflect.DeepEqual(rec, Record{}) {
 			t.Fatalf("failed Supersede returned non-zero record: %+v", rec)
@@ -1891,7 +1886,7 @@ func TestService_WriteFailureDoesNotAdvance(t *testing.T) {
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, fake))
 		validID := "exp_" + strings.Repeat("a", 32)
 
-		rec, err := svc.Capture(ctx, serviceInput("evt_loadfail_0001", "bugfix", "Capture with corrupt store", nil))
+		rec, err := svc.Capture(ctx, serviceInput("evt_loadfail_0001", "Capture with corrupt store", nil))
 		requireErrIs(t, err, ErrCorruptStore)
 		if !reflect.DeepEqual(rec, Record{}) {
 			t.Fatalf("Capture on corrupt store returned non-zero record: %+v", rec)
@@ -1908,7 +1903,7 @@ func TestService_WriteFailureDoesNotAdvance(t *testing.T) {
 		}
 		err = svc.Retire(ctx, validID, RetireUserRequest, ActorHuman)
 		requireErrIs(t, err, ErrCorruptStore)
-		rec, err = svc.Supersede(ctx, validID, serviceInput("evt_loadfail_0002", "bugfix", "Supersede with corrupt store", nil))
+		rec, err = svc.Supersede(ctx, validID, serviceInput("evt_loadfail_0002", "Supersede with corrupt store", nil))
 		requireErrIs(t, err, ErrCorruptStore)
 		if !reflect.DeepEqual(rec, Record{}) {
 			t.Fatalf("Supersede on corrupt store returned non-zero record: %+v", rec)
@@ -1950,7 +1945,7 @@ func TestService_ObserveAndEnabledModes(t *testing.T) {
 				t.Fatalf("NewService read kill switch %d times", ks.calls)
 			}
 
-			rec, err := svc.Capture(ctx, serviceInput("evt_mode_0001", "bugfix", "Mode capture task", nil))
+			rec, err := svc.Capture(ctx, serviceInput("evt_mode_0001", "Mode capture task", nil))
 			requireNoError(t, err)
 			if !rec.CreatedAt.Equal(fixedNow) || !rec.ExpiresAt.Equal(fixedNow.Add(30*24*time.Hour)) {
 				t.Fatalf("default retention not applied: created=%v expires=%v", rec.CreatedAt, rec.ExpiresAt)
@@ -1991,7 +1986,7 @@ func TestService_KillSwitchBlocksOperations(t *testing.T) {
 		{name: "error", ks: &serviceKillSwitch{err: errors.New("kill switch read denied detail")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+			cfg := serviceConfig(t)
 			clock := &serviceClock{now: fixedNow}
 			ids := &serviceIDGen{}
 			fake := &serviceFakeStore{}
@@ -2018,7 +2013,7 @@ func TestService_KillSwitchBlocksOperations(t *testing.T) {
 			}
 			err = svc.Retire(ctx, validID, RetireUserRequest, ActorHuman)
 			requireErrIs(t, err, ErrKillSwitch)
-			rec, err = svc.Supersede(ctx, validID, serviceInput("evt_ks_sup_0001", "bugfix", "Kill switch supersede", nil))
+			rec, err = svc.Supersede(ctx, validID, serviceInput("evt_ks_sup_0001", "Kill switch supersede", nil))
 			requireErrIs(t, err, ErrKillSwitch)
 			if !reflect.DeepEqual(rec, Record{}) {
 				t.Fatalf("blocked Supersede returned non-zero record: %+v", rec)
@@ -2043,7 +2038,7 @@ func TestService_QueryAndRetireValidation(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("invalid query fields rejected without store load", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		fake := &serviceFakeStore{}
@@ -2096,7 +2091,7 @@ func TestService_QueryAndRetireValidation(t *testing.T) {
 	})
 
 	t.Run("retire argument validation and target checks", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		validID := "exp_" + strings.Repeat("a", 32)
 		clock := &serviceClock{now: fixedNow}
@@ -2155,7 +2150,7 @@ func TestService_QueryAndRetireValidation(t *testing.T) {
 	})
 
 	t.Run("supersede argument validation", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		validID := "exp_" + strings.Repeat("a", 32)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
@@ -2163,7 +2158,7 @@ func TestService_QueryAndRetireValidation(t *testing.T) {
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, NewSecretScanner(), nil, fake))
 
 		for i, badOldID := range []string{"", "bad", "exp_short", "exp_" + strings.Repeat("A", 32)} {
-			rec, err := svc.Supersede(ctx, badOldID, serviceInput("evt_sup_bad_0001", "bugfix", "Invalid old id", nil))
+			rec, err := svc.Supersede(ctx, badOldID, serviceInput("evt_sup_bad_0001", "Invalid old id", nil))
 			if !errors.Is(err, ErrInvalidQuery) {
 				t.Fatalf("bad old id %d: error = %v, want ErrInvalidQuery", i, err)
 			}
@@ -2176,7 +2171,7 @@ func TestService_QueryAndRetireValidation(t *testing.T) {
 		}
 
 		// EventID is required before validation because ValidateCaptureInput would generate one.
-		missingEventID := serviceInput("", "bugfix", "Missing event id", nil)
+		missingEventID := serviceInput("", "Missing event id", nil)
 		rec, err := svc.Supersede(ctx, validID, missingEventID)
 		requireErrIs(t, err, ErrInvalidCapture)
 		if !reflect.DeepEqual(rec, Record{}) {
@@ -2217,7 +2212,7 @@ func TestService_QueryAndRetireValidation(t *testing.T) {
 		}
 
 		// Missing old target returns ErrNotFound without append.
-		rec, err = svc.Supersede(ctx, validID, serviceInput("evt_sup_missing_0001", "bugfix", "Valid replacement missing old", nil))
+		rec, err = svc.Supersede(ctx, validID, serviceInput("evt_sup_missing_0001", "Valid replacement missing old", nil))
 		requireErrIs(t, err, ErrNotFound)
 		if !reflect.DeepEqual(rec, Record{}) {
 			t.Fatalf("missing old target returned non-zero record: %+v", rec)
@@ -2232,7 +2227,7 @@ func TestService_EventPayloadsHashesAndUTC(t *testing.T) {
 	ctx := context.Background()
 	zone := time.FixedZone("UTC+8", 8*3600)
 	clockNow := time.Date(2026, 12, 24, 16, 0, 0, 0, zone) // 2026-12-24T08:00:00Z
-	cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+	cfg := serviceConfig(t)
 	cfg.RetentionDays = 7
 	hash := HashProjectID(cfg.ProjectID)
 	_, eventsPath, _ := storePaths(cfg.Dir, hash)
@@ -2240,7 +2235,7 @@ func TestService_EventPayloadsHashesAndUTC(t *testing.T) {
 	ids := &serviceIDGen{}
 	svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, NewFileStore(cfg.Dir)))
 
-	rec, err := svc.Capture(ctx, serviceInput("evt_meta_0001", "bugfix", "Metadata task summary", nil))
+	rec, err := svc.Capture(ctx, serviceInput("evt_meta_0001", "Metadata task summary", nil))
 	requireNoError(t, err)
 	if rec.CreatedAt.Location() != time.UTC || !rec.CreatedAt.Equal(clockNow) {
 		t.Fatalf("created_at = %v (loc %v), want UTC instant", rec.CreatedAt, rec.CreatedAt.Location())
@@ -2285,8 +2280,8 @@ func TestService_EventPayloadsHashesAndUTC(t *testing.T) {
 		t.Fatalf("stored created_at is not UTC Z format: %s", raw)
 	}
 
-	if err := svc.Retire(ctx, rec.ID, RetireIncorrect, ActorOperator); err != nil {
-		t.Fatalf("Retire: %v", err)
+	if retireErr := svc.Retire(ctx, rec.ID, RetireIncorrect, ActorOperator); retireErr != nil {
+		t.Fatalf("Retire: %v", retireErr)
 	}
 	if ids.calls != 1 {
 		t.Fatalf("Retire ID generator calls = %d, want 1", ids.calls)
@@ -2333,16 +2328,16 @@ func TestService_SupersedeRetryIdempotencyAndConflict(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("retry with same EventID is idempotent even after old is inactive", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		_, eventsPath, _ := storePaths(cfg.Dir, hash)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, NewFileStore(cfg.Dir)))
 
-		oldRec, err := svc.Capture(ctx, serviceInput("evt_sup_old_0001", "bugfix", "Old superseded task", nil))
+		oldRec, err := svc.Capture(ctx, serviceInput("evt_sup_old_0001", "Old superseded task", nil))
 		requireNoError(t, err)
-		next := serviceInput("evt_sup_new_0002", "bugfix", "Replacement task", nil)
+		next := serviceInput("evt_sup_new_0002", "Replacement task", nil)
 		replacement, err := svc.Supersede(ctx, oldRec.ID, next)
 		requireNoError(t, err)
 		if replacement.ID != ComputeRecordID(hash, "evt_sup_new_0002") {
@@ -2384,11 +2379,13 @@ func TestService_SupersedeRetryIdempotencyAndConflict(t *testing.T) {
 		}
 
 		// Old record is inactive; replacement is active.
-		if records, err := svc.Get(ctx, "project-alpha", []string{oldRec.ID}); !errors.Is(err, ErrNotFound) || records != nil {
-			t.Fatalf("Get superseded old = (%+v, %v), want nil, ErrNotFound", records, err)
+		oldRecords, getErr := svc.Get(ctx, "project-alpha", []string{oldRec.ID})
+		if !errors.Is(getErr, ErrNotFound) || oldRecords != nil {
+			t.Fatalf("Get superseded old = (%+v, %v), want nil, ErrNotFound", oldRecords, getErr)
 		}
-		if records, err := svc.Get(ctx, "project-alpha", []string{replacement.ID}); err != nil || len(records) != 1 || records[0].ID != replacement.ID {
-			t.Fatalf("Get replacement = (%+v, %v)", records, err)
+		replacementRecords, getErr := svc.Get(ctx, "project-alpha", []string{replacement.ID})
+		if getErr != nil || len(replacementRecords) != 1 || replacementRecords[0].ID != replacement.ID {
+			t.Fatalf("Get replacement = (%+v, %v)", replacementRecords, getErr)
 		}
 
 		// Retry after old is inactive and with a different clock time routes
@@ -2407,7 +2404,7 @@ func TestService_SupersedeRetryIdempotencyAndConflict(t *testing.T) {
 		}
 
 		// Same EventID with different replacement content conflicts, not ErrNotFound.
-		conflictingNext := serviceInput("evt_sup_new_0002", "bugfix", "Different replacement task", nil)
+		conflictingNext := serviceInput("evt_sup_new_0002", "Different replacement task", nil)
 		rec, err := svc.Supersede(ctx, oldRec.ID, conflictingNext)
 		requireErrIs(t, err, ErrIDConflict)
 		if !reflect.DeepEqual(rec, Record{}) {
@@ -2419,20 +2416,20 @@ func TestService_SupersedeRetryIdempotencyAndConflict(t *testing.T) {
 	})
 
 	t.Run("EventID collision with recorded event conflicts and leaves old active", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		_, eventsPath, _ := storePaths(cfg.Dir, hash)
 		clock := &serviceClock{now: fixedNow}
 		ids := &serviceIDGen{}
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, NewFileStore(cfg.Dir)))
 
-		recExisting, err := svc.Capture(ctx, serviceInput("evt_sup_collide_0001", "bugfix", "Existing recorded event", nil))
+		recExisting, err := svc.Capture(ctx, serviceInput("evt_sup_collide_0001", "Existing recorded event", nil))
 		requireNoError(t, err)
-		recOld, err := svc.Capture(ctx, serviceInput("evt_sup_colold_0002", "bugfix", "Old record for collision", nil))
+		recOld, err := svc.Capture(ctx, serviceInput("evt_sup_colold_0002", "Old record for collision", nil))
 		requireNoError(t, err)
 		before := storeReadFile(t, eventsPath)
 
-		rec, err := svc.Supersede(ctx, recOld.ID, serviceInput("evt_sup_collide_0001", "bugfix", "Replacement trying collision", nil))
+		rec, err := svc.Supersede(ctx, recOld.ID, serviceInput("evt_sup_collide_0001", "Replacement trying collision", nil))
 		requireErrIs(t, err, ErrIDConflict)
 		if !reflect.DeepEqual(rec, Record{}) {
 			t.Fatalf("EventID collision returned non-zero record: %+v", rec)
@@ -2448,7 +2445,7 @@ func TestService_SupersedeRetryIdempotencyAndConflict(t *testing.T) {
 	})
 
 	t.Run("missing, retired and expired old targets return ErrNotFound without append", func(t *testing.T) {
-		cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+		cfg := serviceConfig(t)
 		hash := HashProjectID(cfg.ProjectID)
 		_, eventsPath, _ := storePaths(cfg.Dir, hash)
 		clock := &serviceClock{now: fixedNow}
@@ -2456,7 +2453,7 @@ func TestService_SupersedeRetryIdempotencyAndConflict(t *testing.T) {
 		svc := newServiceForTest(t, cfg, serviceDeps(clock, ids, allowAllScanner{}, nil, NewFileStore(cfg.Dir)))
 
 		missingID := "exp_" + strings.Repeat("d", 32)
-		rec, err := svc.Supersede(ctx, missingID, serviceInput("evt_sup_miss_0001", "bugfix", "Missing old target", nil))
+		rec, err := svc.Supersede(ctx, missingID, serviceInput("evt_sup_miss_0001", "Missing old target", nil))
 		requireErrIs(t, err, ErrNotFound)
 		if !reflect.DeepEqual(rec, Record{}) {
 			t.Fatalf("missing target returned non-zero record: %+v", rec)
@@ -2465,11 +2462,11 @@ func TestService_SupersedeRetryIdempotencyAndConflict(t *testing.T) {
 			t.Fatalf("missing target created events file (err=%v)", statErr)
 		}
 
-		retiredRec, err := svc.Capture(ctx, serviceInput("evt_sup_ret_0001", "bugfix", "Retired old target", nil))
+		retiredRec, err := svc.Capture(ctx, serviceInput("evt_sup_ret_0001", "Retired old target", nil))
 		requireNoError(t, err)
 		requireNoError(t, svc.Retire(ctx, retiredRec.ID, RetireUserRequest, ActorHuman))
 		before := storeReadFile(t, eventsPath)
-		rec, err = svc.Supersede(ctx, retiredRec.ID, serviceInput("evt_sup_ret_0002", "bugfix", "Replacement for retired", nil))
+		rec, err = svc.Supersede(ctx, retiredRec.ID, serviceInput("evt_sup_ret_0002", "Replacement for retired", nil))
 		requireErrIs(t, err, ErrNotFound)
 		if !reflect.DeepEqual(rec, Record{}) {
 			t.Fatalf("retired target returned non-zero record: %+v", rec)
@@ -2479,11 +2476,11 @@ func TestService_SupersedeRetryIdempotencyAndConflict(t *testing.T) {
 		}
 
 		// Expired active old target via mutable clock and retained history.
-		recExpiringOld, err := svc.Capture(ctx, serviceInput("evt_sup_exp_0001", "bugfix", "Expiring old target", nil))
+		recExpiringOld, err := svc.Capture(ctx, serviceInput("evt_sup_exp_0001", "Expiring old target", nil))
 		requireNoError(t, err)
 		before = storeReadFile(t, eventsPath)
 		clock.advance(31 * 24 * time.Hour)
-		rec, err = svc.Supersede(ctx, recExpiringOld.ID, serviceInput("evt_sup_exp_0002", "bugfix", "Replacement for expired old", nil))
+		rec, err = svc.Supersede(ctx, recExpiringOld.ID, serviceInput("evt_sup_exp_0002", "Replacement for expired old", nil))
 		requireErrIs(t, err, ErrNotFound)
 		if !reflect.DeepEqual(rec, Record{}) {
 			t.Fatalf("expired target returned non-zero record: %+v", rec)
@@ -2501,7 +2498,7 @@ func TestService_ContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	cfg := serviceConfig(t, ModeEnabled, "project-alpha")
+	cfg := serviceConfig(t)
 	clock := &serviceClock{now: fixedNow}
 	ids := &serviceIDGen{}
 	fake := &serviceFakeStore{}
@@ -2521,10 +2518,10 @@ func TestService_ContextCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || records != nil {
 		t.Fatalf("canceled Get = (%+v, %v), want nil, context.Canceled", records, err)
 	}
-	if err := svc.Retire(ctx, validID, RetireUserRequest, ActorHuman); !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled Retire error = %v, want context.Canceled", err)
+	if retireErr := svc.Retire(ctx, validID, RetireUserRequest, ActorHuman); !errors.Is(retireErr, context.Canceled) {
+		t.Fatalf("canceled Retire error = %v, want context.Canceled", retireErr)
 	}
-	rec, err = svc.Supersede(ctx, validID, serviceInput("evt_cancel_sup_0001", "bugfix", "Canceled supersede", nil))
+	rec, err = svc.Supersede(ctx, validID, serviceInput("evt_cancel_sup_0001", "Canceled supersede", nil))
 	if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(rec, Record{}) {
 		t.Fatalf("canceled Supersede = (%+v, %v), want zero, context.Canceled", rec, err)
 	}

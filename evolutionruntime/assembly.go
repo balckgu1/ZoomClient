@@ -1,3 +1,5 @@
+// Package evolutionruntime provides deterministic runtime assembly and base
+// asset fingerprinting for controlled evolution.
 package evolutionruntime
 
 import (

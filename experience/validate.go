@@ -372,7 +372,7 @@ func isLowerHex64(s string) bool {
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}
@@ -626,12 +626,7 @@ func ValidateCaptureInput(cfg Config, now time.Time, ids IDGenerator, scanner Se
 
 	normalizedToolSteps := make([]ToolStepInput, 0, len(toolSteps))
 	for _, step := range toolSteps {
-		normalizedToolSteps = append(normalizedToolSteps, ToolStepInput{
-			Tool:      step.Tool,
-			Target:    step.Target,
-			OK:        step.OK,
-			ErrorCode: step.ErrorCode,
-		})
+		normalizedToolSteps = append(normalizedToolSteps, ToolStepInput(step))
 	}
 
 	out := CaptureInput{

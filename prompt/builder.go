@@ -1,3 +1,4 @@
+// Package prompt builds system prompts and their deterministic base fingerprints.
 package prompt
 
 import (

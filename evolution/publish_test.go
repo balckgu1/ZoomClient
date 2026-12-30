@@ -47,8 +47,8 @@ func (s *publishTestStore) FindReports(
 	s.record("find_" + string(filter.Kind))
 	s.findReportCalls[filter.Kind]++
 	s.findReportFilters = append(s.findReportFilters, filter)
-	s.gateServiceStore.findReportsCalls++
-	s.gateServiceStore.findReportsFilter = filter
+	s.findReportsCalls++
+	s.findReportsFilter = filter
 	if s.findReportsFn != nil {
 		return s.findReportsFn(
 			ctx,
@@ -550,7 +550,7 @@ func TestPublish_RequiresPromotionAndFinalReports(t *testing.T) {
 		if err != nil {
 			t.Fatalf("newGateEvaluationReport second final: %v", err)
 		}
-		if err := validateEvaluationReportObject(secondFinal); err != nil {
+		if err = validateEvaluationReportObject(secondFinal); err != nil {
 			t.Fatalf("second final report invalid: %v", err)
 		}
 		store.findReportsResult = []EvaluationReport{
@@ -1589,9 +1589,10 @@ func TestPublish_ContextCancellation(t *testing.T) {
 		graph := newStaleGraph(t, f, storeBaseParentVersionID)
 		store, service := newPublishTestHarness(t, f, graph)
 		before := store.active
+		var nilContext context.Context
 
 		_, err := service.Publish(
-			nil,
+			nilContext,
 			graph.version.ID,
 			storeBaseParentVersionID,
 			graph.version.ID,

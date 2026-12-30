@@ -131,7 +131,7 @@ func evoTestWriteFile(t *testing.T, path, content string) string {
 	return path
 }
 
-func evoTestWriteConfig(t *testing.T, dir string, cfg evoTestConfig) string {
+func evoTestWriteConfig(t *testing.T, dir string, cfg evoTestConfig) {
 	t.Helper()
 	body := fmt.Sprintf(`# isolated evolutionctl test config
 subagent:
@@ -151,7 +151,7 @@ experience:
   maxPromptBytes: %d
   projectId: %q
 `, cfg.Mode, cfg.Dir, cfg.RetentionDays, cfg.TopK, cfg.MaxPromptBytes, cfg.ProjectID)
-	return evoTestWriteFile(t, filepath.Join(dir, "config.yaml"), body)
+	evoTestWriteFile(t, filepath.Join(dir, "config.yaml"), body)
 }
 
 func evoTestFile(t *testing.T, e evoTestEnv, name, content string) string {
@@ -211,9 +211,9 @@ func evoTestQueryFile(t *testing.T, e evoTestEnv, name, projectID, taskClass, qu
 	return evoTestFile(t, e, name, string(b))
 }
 
-func evoTestRun(t *testing.T, deps evolutionCLIDeps, stdin string, args ...string) evoTestRunResult {
+func evoTestRun(t *testing.T, deps evolutionCLIDeps, args ...string) evoTestRunResult {
 	t.Helper()
-	return evoTestRunWithReader(t, deps, strings.NewReader(stdin), args...)
+	return evoTestRunWithReader(t, deps, strings.NewReader(""), args...)
 }
 
 func evoTestRunWithReader(t *testing.T, deps evolutionCLIDeps, stdin io.Reader, args ...string) evoTestRunResult {
@@ -419,7 +419,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		capturePath := evoTestCaptureFile(t, e, "capture-flow.json",
 			evoTestCaptureInput("evt_cli_flow_0001", "bugfix", "Fix parser flow task"))
 
-		captureRes := evoTestRun(t, deps, "",
+		captureRes := evoTestRun(t, deps,
 			"experience", "capture", "--file", capturePath, "--config-dir", cfgDir)
 		captureData := evoTestAssertSuccess(t, captureRes, "capture", 0)
 		evoTestAssertRecordShape(t, captureData)
@@ -438,7 +438,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		}
 		evoTestAssertNoLeak(t, captureRes, cfg.ProjectID, cfgDir, capturePath, e.workspace, e.dataDir, e.base)
 
-		listRes := evoTestRun(t, deps, "",
+		listRes := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgDir)
 		listData := evoTestAssertSuccess(t, listRes, "list", 0)
 		evoTestAssertKeys(t, listData, "records")
@@ -460,7 +460,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		evoTestAssertNoLeak(t, listRes, cfg.ProjectID, cfgDir, capturePath, e.workspace, e.dataDir, e.base)
 
 		queryPath := evoTestQueryFile(t, e, "query-flow.json", "", "bugfix", "parser", []string{})
-		recallRes := evoTestRun(t, deps, "",
+		recallRes := evoTestRun(t, deps,
 			"experience", "recall", "--query-file", queryPath, "--config-dir", cfgDir)
 		recallData := evoTestAssertSuccess(t, recallRes, "recall", 0)
 		evoTestAssertKeys(t, recallData, "hits", "rendered")
@@ -488,7 +488,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		}
 		evoTestAssertNoLeak(t, recallRes, cfg.ProjectID, cfgDir, queryPath, e.workspace, e.dataDir, e.base)
 
-		retireRes := evoTestRun(t, deps, "",
+		retireRes := evoTestRun(t, deps,
 			"experience", "retire",
 			"--id", recordID, "--reason", "user_request", "--actor", "human",
 			"--config-dir", cfgDir)
@@ -509,7 +509,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		}
 		evoTestAssertNoLeak(t, retireRes, cfg.ProjectID, cfgDir, capturePath, e.workspace, e.dataDir, e.base)
 
-		listAfter := evoTestRun(t, deps, "",
+		listAfter := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgDir)
 		listAfterData := evoTestAssertSuccess(t, listAfter, "list", 0)
 		evoTestAssertKeys(t, listAfterData, "records")
@@ -523,7 +523,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 			t.Fatalf("post-retire list leaked retired record content: %s", listAfter.stdout)
 		}
 
-		statusRes := evoTestRun(t, deps, "",
+		statusRes := evoTestRun(t, deps,
 			"experience", "status", "--config-dir", cfgDir)
 		wantStatus := `{"ok":true,"command":"status","data":{"mode":"observe","kill_switch":false,"lock_busy":false,"corrupt":false,"store_exists":true}}` + "\n"
 		if statusRes.stdout != wantStatus {
@@ -540,7 +540,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		evoTestWriteConfig(t, cfgDir, cfg)
 		deps := e.deps()
 
-		listRes := evoTestRun(t, deps, "",
+		listRes := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgDir)
 		listData := evoTestAssertSuccess(t, listRes, "list", 0)
 		evoTestAssertKeys(t, listData, "records")
@@ -552,7 +552,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		}
 
 		queryPath := evoTestQueryFile(t, e, "query-empty.json", "", "", "no match", []string{})
-		recallRes := evoTestRun(t, deps, "",
+		recallRes := evoTestRun(t, deps,
 			"experience", "recall", "--query-file", queryPath, "--config-dir", cfgDir)
 		recallData := evoTestAssertSuccess(t, recallRes, "recall", 0)
 		evoTestAssertKeys(t, recallData, "hits", "rendered")
@@ -580,24 +580,24 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 
 		keepFile := evoTestCaptureFile(t, e, "capture-keep.json",
 			evoTestCaptureInput("evt_cli_life_0001", "bugfix", "Keep active summary"))
-		keepRes := evoTestRun(t, deps, "",
+		keepRes := evoTestRun(t, deps,
 			"experience", "capture", "--file", keepFile, "--config-dir", cfgDir)
 		keepData := evoTestAssertSuccess(t, keepRes, "capture", 0)
 
 		retireFile := evoTestCaptureFile(t, e, "capture-retire.json",
 			evoTestCaptureInput("evt_cli_life_0002", "bugfix", "Retire hidden summary"))
-		retireRes := evoTestRun(t, deps, "",
+		retireRes := evoTestRun(t, deps,
 			"experience", "capture", "--file", retireFile, "--config-dir", cfgDir)
 		retireData := evoTestAssertSuccess(t, retireRes, "capture", 0)
 		retireID, _ := retireData["id"].(string)
-		runRetire := evoTestRun(t, deps, "",
+		runRetire := evoTestRun(t, deps,
 			"experience", "retire", "--id", retireID, "--reason", "user_request", "--actor", "human",
 			"--config-dir", cfgDir)
 		evoTestAssertSuccess(t, runRetire, "retire", 0)
 
 		oldFile := evoTestCaptureFile(t, e, "capture-old.json",
 			evoTestCaptureInput("evt_cli_life_0003", "bugfix", "Old superseded hidden summary"))
-		oldRes := evoTestRun(t, deps, "",
+		oldRes := evoTestRun(t, deps,
 			"experience", "capture", "--file", oldFile, "--config-dir", cfgDir)
 		oldData := evoTestAssertSuccess(t, oldRes, "capture", 0)
 		oldID, _ := oldData["id"].(string)
@@ -622,7 +622,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 			t.Fatalf("seed Supersede: %v", err)
 		}
 
-		listRes := evoTestRun(t, deps, "",
+		listRes := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgDir)
 		listData := evoTestAssertSuccess(t, listRes, "list", 0)
 		records, ok := listData["records"].([]any)
@@ -631,10 +631,21 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		}
 		ids := map[string]bool{}
 		for _, rawRec := range records {
-			rec := rawRec.(map[string]any)
-			ids[rec["id"].(string)] = true
+			rec, recordOK := rawRec.(map[string]any)
+			if !recordOK {
+				t.Fatalf("lifecycle list record = %#v, want object", rawRec)
+			}
+			id, idOK := rec["id"].(string)
+			if !idOK {
+				t.Fatalf("lifecycle list record id = %#v, want string", rec["id"])
+			}
+			ids[id] = true
 		}
-		if !ids[keepData["id"].(string)] || !ids[newRec.ID] || ids[oldID] || ids[retireID] {
+		keepID, ok := keepData["id"].(string)
+		if !ok {
+			t.Fatalf("lifecycle keep id = %#v, want string", keepData["id"])
+		}
+		if !ids[keepID] || !ids[newRec.ID] || ids[oldID] || ids[retireID] {
 			t.Fatalf("lifecycle list ids = %v, want keep=%v and replacement=%v only", ids, keepData["id"], newRec.ID)
 		}
 		for _, hidden := range []string{"Retire hidden summary", "Old superseded hidden summary"} {
@@ -648,16 +659,16 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 
 		expiredFile := evoTestCaptureFile(t, e, "capture-expired.json",
 			evoTestCaptureInput("evt_cli_life_0004", "bugfix", "Expired hidden summary"))
-		expiredRes := evoTestRun(t, deps, "",
+		expiredRes := evoTestRun(t, deps,
 			"experience", "capture", "--file", expiredFile, "--config-dir", cfgDir)
 		evoTestAssertSuccess(t, expiredRes, "capture", 0)
-		beforeExpiry := evoTestRun(t, deps, "",
+		beforeExpiry := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgDir)
 		evoTestAssertSuccess(t, beforeExpiry, "list", 0)
 		if !strings.Contains(beforeExpiry.stdout, "Expired hidden summary") {
 			t.Fatalf("fresh record missing before expiry: %s", beforeExpiry.stdout)
 		}
-		after := evoTestRun(t, e.depsAt(e.now.Add(31*24*time.Hour)), "",
+		after := evoTestRun(t, e.depsAt(e.now.Add(31*24*time.Hour)),
 			"experience", "list", "--config-dir", cfgDir)
 		afterData := evoTestAssertSuccess(t, after, "list", 0)
 		if got, ok := afterData["records"].([]any); !ok || len(got) != 0 {
@@ -698,7 +709,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				res := evoTestRun(t, deps, "", tc.args...)
+				res := evoTestRun(t, deps, tc.args...)
 				evoTestAssertFailure(t, res, tc.command, "invalid_arguments", "invalid command arguments", 2)
 				evoTestAssertNoLeak(t, res, rawFlagSentinel, rawPositionalSentinel, rawSubcommandSentinel, cfgDir, e.base)
 			})
@@ -710,27 +721,27 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		deps := e.deps()
 
 		missingDir := filepath.Join(e.base, "missing-config-path-sentinel")
-		res := evoTestRun(t, deps, "", "experience", "status", "--config-dir", missingDir)
+		res := evoTestRun(t, deps, "experience", "status", "--config-dir", missingDir)
 		evoTestAssertFailure(t, res, "status", "invalid_config", "configuration rejected", 2)
 		evoTestAssertNoLeak(t, res, missingDir, "missing-config-path-sentinel", e.base)
 
 		malformedDir := filepath.Join(e.base, "config-malformed")
 		evoTestWriteFile(t, filepath.Join(malformedDir, "config.yaml"), "experience:\n  mode: [broken\n")
-		res = evoTestRun(t, deps, "", "experience", "status", "--config-dir", malformedDir)
+		res = evoTestRun(t, deps, "experience", "status", "--config-dir", malformedDir)
 		evoTestAssertFailure(t, res, "status", "invalid_config", "configuration rejected", 2)
 		evoTestAssertNoLeak(t, res, malformedDir, e.base)
 
 		wrongTypeDir := filepath.Join(e.base, "config-wrong-type")
 		body := fmt.Sprintf("experience:\n  mode: \"observe\"\n  dir: %q\n  topK: \"not-an-int\"\n  projectId: \"project-cli-bad\"\n", e.dataDir)
 		evoTestWriteFile(t, filepath.Join(wrongTypeDir, "config.yaml"), body)
-		res = evoTestRun(t, deps, "", "experience", "status", "--config-dir", wrongTypeDir)
+		res = evoTestRun(t, deps, "experience", "status", "--config-dir", wrongTypeDir)
 		evoTestAssertFailure(t, res, "status", "invalid_config", "configuration rejected", 2)
 		evoTestAssertNoLeak(t, res, wrongTypeDir, e.dataDir, e.base, "project-cli-bad")
 
 		unknownKeyDir := filepath.Join(e.base, "config-unknown-key")
 		body = fmt.Sprintf("experience:\n  mode: \"observe\"\n  dir: %q\n  projectId: \"project-cli-bad\"\n  unknownField: 1\n", e.dataDir)
 		evoTestWriteFile(t, filepath.Join(unknownKeyDir, "config.yaml"), body)
-		res = evoTestRun(t, deps, "", "experience", "status", "--config-dir", unknownKeyDir)
+		res = evoTestRun(t, deps, "experience", "status", "--config-dir", unknownKeyDir)
 		evoTestAssertFailure(t, res, "status", "invalid_config", "configuration rejected", 2)
 		evoTestAssertNoLeak(t, res, unknownKeyDir, e.dataDir, e.base, "project-cli-bad")
 
@@ -738,7 +749,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		cfg := evoTestDefaultConfig("observe", e.dataDir, "project-cli-bad")
 		cfg.RetentionDays = 999
 		evoTestWriteConfig(t, invalidNumericDir, cfg)
-		res = evoTestRun(t, deps, "", "experience", "list", "--config-dir", invalidNumericDir)
+		res = evoTestRun(t, deps, "experience", "list", "--config-dir", invalidNumericDir)
 		evoTestAssertFailure(t, res, "list", "invalid_config", "configuration rejected", 2)
 		evoTestAssertNoLeak(t, res, invalidNumericDir, e.dataDir, e.base, "project-cli-bad")
 		if _, statErr := os.Stat(e.dataDir); !errors.Is(statErr, fs.ErrNotExist) {
@@ -766,21 +777,21 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		}
 		for i, args := range operational {
 			t.Run(fmt.Sprintf("off-operational-%d", i), func(t *testing.T) {
-				res := evoTestRun(t, deps, "", args...)
+				res := evoTestRun(t, deps, args...)
 				evoTestAssertFailure(t, res, args[1], "mode_disabled", "experience disabled", 2)
 				evoTestAssertNoLeak(t, res, cfg.ProjectID, cfgDir, capturePath, queryPath, e.workspace, e.dataDir, e.base)
 			})
 		}
 
-		statusRes := evoTestRun(t, deps, "", "experience", "status", "--config-dir", cfgDir)
+		statusRes := evoTestRun(t, deps, "experience", "status", "--config-dir", cfgDir)
 		evoTestStatusData(t, statusRes, 0, "off", false, false, false, false)
 		evoTestAssertNoLeak(t, statusRes, cfg.ProjectID, cfgDir, e.workspace, e.dataDir, e.base)
 
 		unknownDir := filepath.Join(e.base, "config-unknown-mode")
 		evoTestWriteConfig(t, unknownDir, evoTestDefaultConfig("mystery-mode", e.dataDir, "project-cli-unknown"))
-		listRes := evoTestRun(t, deps, "", "experience", "list", "--config-dir", unknownDir)
+		listRes := evoTestRun(t, deps, "experience", "list", "--config-dir", unknownDir)
 		evoTestAssertFailure(t, listRes, "list", "mode_disabled", "experience disabled", 2)
-		statusUnknown := evoTestRun(t, deps, "", "experience", "status", "--config-dir", unknownDir)
+		statusUnknown := evoTestRun(t, deps, "experience", "status", "--config-dir", unknownDir)
 		evoTestStatusData(t, statusUnknown, 0, "off", false, false, false, false)
 
 		if _, statErr := os.Stat(e.dataDir); !errors.Is(statErr, fs.ErrNotExist) {
@@ -815,12 +826,12 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		}
 		for _, tc := range operational {
 			t.Run(tc.name, func(t *testing.T) {
-				res := evoTestRun(t, deps, "", tc.args...)
+				res := evoTestRun(t, deps, tc.args...)
 				evoTestAssertFailure(t, res, tc.name, "kill_switch", "kill switch active", 2)
 				evoTestAssertNoLeak(t, res, projectID, cfgDir, e.dataDir, e.workspace, e.base)
 			})
 		}
-		statusRes := evoTestRun(t, deps, "", "experience", "status", "--config-dir", cfgDir)
+		statusRes := evoTestRun(t, deps, "experience", "status", "--config-dir", cfgDir)
 		evoTestStatusData(t, statusRes, 0, "observe", true, false, false, false)
 		if data, err := os.ReadFile(flagPath); err != nil || string(data) != "disabled\n" {
 			t.Fatalf("kill switch flag changed: data=%q err=%v", data, err)
@@ -840,11 +851,11 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		evoTestWriteFile(t, lockPath, lockContent)
 		deps := e.deps()
 
-		listRes := evoTestRun(t, deps, "", "experience", "list", "--config-dir", cfgDir)
+		listRes := evoTestRun(t, deps, "experience", "list", "--config-dir", cfgDir)
 		evoTestAssertFailure(t, listRes, "list", "store_busy", "store busy", 3)
 		evoTestAssertNoLeak(t, listRes, projectID, cfgDir, e.dataDir, lockPath, lockContent, e.base)
 
-		statusRes := evoTestRun(t, deps, "", "experience", "status", "--config-dir", cfgDir)
+		statusRes := evoTestRun(t, deps, "experience", "status", "--config-dir", cfgDir)
 		evoTestStatusData(t, statusRes, 3, "observe", false, true, false, false)
 		evoTestAssertNoLeak(t, statusRes, projectID, cfgDir, e.dataDir, lockPath, lockContent, e.base)
 
@@ -865,17 +876,17 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		_, eventsPath := evoTestWriteCorruptStore(t, e, projectID)
 		deps := e.deps()
 
-		listRes := evoTestRun(t, deps, "", "experience", "list", "--config-dir", cfgDir)
+		listRes := evoTestRun(t, deps, "experience", "list", "--config-dir", cfgDir)
 		evoTestAssertFailure(t, listRes, "list", "corrupt_store", "store corrupt", 3)
 		evoTestAssertNoLeak(t, listRes, projectID, cfgDir, e.dataDir, eventsPath, "corrupt log json", e.base)
 
 		queryPath := evoTestQueryFile(t, e, "query-corrupt.json", "", "bugfix", "corrupt", []string{})
-		recallRes := evoTestRun(t, deps, "",
+		recallRes := evoTestRun(t, deps,
 			"experience", "recall", "--query-file", queryPath, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, recallRes, "recall", "corrupt_store", "store corrupt", 3)
 		evoTestAssertNoLeak(t, recallRes, projectID, cfgDir, e.dataDir, queryPath, eventsPath, e.base)
 
-		statusRes := evoTestRun(t, deps, "", "experience", "status", "--config-dir", cfgDir)
+		statusRes := evoTestRun(t, deps, "experience", "status", "--config-dir", cfgDir)
 		evoTestStatusData(t, statusRes, 3, "observe", false, false, true, true)
 		evoTestAssertNoLeak(t, statusRes, projectID, cfgDir, e.dataDir, eventsPath, e.base)
 		_, _, lockPath := evoTestProjectPaths(e, projectID)
@@ -896,11 +907,11 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		evoTestWriteFile(t, filepath.Join(eventsPath, "marker"), "IO_SENTINEL_CONTENT_601")
 		deps := e.deps()
 
-		listRes := evoTestRun(t, deps, "", "experience", "list", "--config-dir", cfgDir)
+		listRes := evoTestRun(t, deps, "experience", "list", "--config-dir", cfgDir)
 		evoTestAssertFailure(t, listRes, "list", "io_error", "store io failed", 3)
 		evoTestAssertNoLeak(t, listRes, projectID, cfgDir, e.dataDir, projectDir, eventsPath, e.base)
 
-		statusRes := evoTestRun(t, deps, "", "experience", "status", "--config-dir", cfgDir)
+		statusRes := evoTestRun(t, deps, "experience", "status", "--config-dir", cfgDir)
 		evoTestAssertFailure(t, statusRes, "status", "io_error", "store io failed", 3)
 		evoTestAssertNoLeak(t, statusRes, projectID, cfgDir, e.dataDir, projectDir, eventsPath, e.base)
 	})
@@ -916,7 +927,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 			evoTestCaptureInput("evt_cli_err_0001", "bugfix", "First conflict summary"))
 
 		badCapture := evoTestFile(t, e, "capture-invalid.json", `{"task_summary":"INVALID_CAPTURE_SENTINEL_301"}`)
-		res := evoTestRun(t, deps, "",
+		res := evoTestRun(t, deps,
 			"experience", "capture", "--file", badCapture, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "capture", "invalid_capture", "input rejected", 4)
 		evoTestAssertNoLeak(t, res, "INVALID_CAPTURE_SENTINEL_301", badCapture, cfgDir, e.dataDir, e.base)
@@ -924,53 +935,53 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		secretInput := evoTestCaptureInput("evt_cli_err_secret_0001", "bugfix", "Fix parser")
 		secretInput.Outcome.Evidence = "Authorization: FAKE_TEST_ONLY_AUTH_0001"
 		secretFile := evoTestCaptureFile(t, e, "capture-secret.json", secretInput)
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "capture", "--file", secretFile, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "capture", "sensitive_data", "sensitive data rejected", 4)
 		evoTestAssertNoLeak(t, res, "FAKE_TEST_ONLY_AUTH_0001", "Authorization", secretFile, cfgDir, e.dataDir, e.base)
 
-		first := evoTestRun(t, deps, "",
+		first := evoTestRun(t, deps,
 			"experience", "capture", "--file", validFile, "--config-dir", cfgDir)
 		evoTestAssertSuccess(t, first, "capture", 0)
 
 		conflictFile := evoTestCaptureFile(t, e, "capture-conflict.json",
 			evoTestCaptureInput("evt_cli_err_0001", "bugfix", "Different conflict summary"))
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "capture", "--file", conflictFile, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "capture", "id_conflict", "identifier conflict", 4)
 		evoTestAssertNoLeak(t, res, "Different conflict summary", conflictFile, cfgDir, e.dataDir, e.base)
 
 		badQueryFile := evoTestFile(t, e, "query-bad.json", `{"project_id":"","task_class":"BAD CLASS","tags":[],"query":"x"}`)
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "recall", "--query-file", badQueryFile, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "recall", "invalid_query", "query rejected", 4)
 		evoTestAssertNoLeak(t, res, "BAD CLASS", badQueryFile, cfgDir, e.dataDir, e.base)
 
 		malformedQuery := evoTestFile(t, e, "query-malformed.json", `{"project_id":"","task_class":`)
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "recall", "--query-file", malformedQuery, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "recall", "invalid_query", "query rejected", 4)
 		evoTestAssertNoLeak(t, res, malformedQuery, cfgDir, e.dataDir, e.base)
 
 		unknownID := "exp_" + strings.Repeat("f", 32)
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "retire", "--id", unknownID, "--reason", "user_request", "--actor", "human",
 			"--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "retire", "not_found", "target not found", 4)
 		evoTestAssertNoLeak(t, res, unknownID, cfgDir, e.dataDir, e.base)
 
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "retire", "--id", "not-a-record-id", "--reason", "user_request", "--actor", "human",
 			"--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "retire", "invalid_query", "query rejected", 4)
 		evoTestAssertNoLeak(t, res, "not-a-record-id", cfgDir, e.dataDir, e.base)
 
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "retire", "--id", unknownID, "--reason", "bogus", "--actor", "human",
 			"--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "retire", "invalid_query", "query rejected", 4)
 
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "retire", "--id", unknownID, "--reason", "user_request", "--actor", "bogus",
 			"--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "retire", "invalid_query", "query rejected", 4)
@@ -995,7 +1006,7 @@ func TestEvolutionCLI_StableJSONAndExitCodes(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				path := evoTestFile(t, e, "query-missing-"+strings.ReplaceAll(tc.name, " ", "-")+".json", tc.raw)
-				res := evoTestRun(t, deps, "",
+				res := evoTestRun(t, deps,
 					"experience", "recall", "--query-file", path, "--config-dir", cfgDir)
 				evoTestAssertFailure(t, res, "recall", "invalid_query", "query rejected", 4)
 				evoTestAssertNoLeak(t, res, path, cfgDir, e.dataDir, e.base)
@@ -1225,7 +1236,7 @@ func TestEvolutionCLI_InputAvailabilityAndExitCodes(t *testing.T) {
 
 	t.Run("nonexistent capture file is invalid_arguments exit 2", func(t *testing.T) {
 		missing := filepath.Join(e.base, "missing-capture", pathSentinel+".json")
-		res := evoTestRun(t, deps, "",
+		res := evoTestRun(t, deps,
 			"experience", "capture", "--file", missing, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "capture", "invalid_arguments", "invalid command arguments", 2)
 		evoTestAssertNoLeak(t, res, pathSentinel, missing, cfgDir, e.dataDir, e.workspace, e.base, projectID)
@@ -1233,7 +1244,7 @@ func TestEvolutionCLI_InputAvailabilityAndExitCodes(t *testing.T) {
 
 	t.Run("nonexistent query file is invalid_arguments exit 2", func(t *testing.T) {
 		missing := filepath.Join(e.base, "missing-query", "query-"+pathSentinel+".json")
-		res := evoTestRun(t, deps, "",
+		res := evoTestRun(t, deps,
 			"experience", "recall", "--query-file", missing, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "recall", "invalid_arguments", "invalid command arguments", 2)
 		evoTestAssertNoLeak(t, res, pathSentinel, missing, cfgDir, e.dataDir, e.workspace, e.base, projectID)
@@ -1244,12 +1255,12 @@ func TestEvolutionCLI_InputAvailabilityAndExitCodes(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatalf("mkdir input directory: %v", err)
 		}
-		res := evoTestRun(t, deps, "",
+		res := evoTestRun(t, deps,
 			"experience", "capture", "--file", dir, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "capture", "invalid_arguments", "invalid command arguments", 2)
 		evoTestAssertNoLeak(t, res, pathSentinel, dir, cfgDir, e.dataDir, e.workspace, e.base, projectID)
 
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "recall", "--query-file", dir, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "recall", "invalid_arguments", "invalid command arguments", 2)
 		evoTestAssertNoLeak(t, res, pathSentinel, dir, cfgDir, e.dataDir, e.workspace, e.base, projectID)
@@ -1273,14 +1284,14 @@ func TestEvolutionCLI_InputAvailabilityAndExitCodes(t *testing.T) {
 		const malformedSentinel = "CLI_INPUT_MALFORMED_SENTINEL_5c8e"
 		capturePath := evoTestFile(t, e, "capture-input-malformed.json",
 			`{"task_summary":"`+malformedSentinel+`",`)
-		res := evoTestRun(t, deps, "",
+		res := evoTestRun(t, deps,
 			"experience", "capture", "--file", capturePath, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "capture", "invalid_capture", "input rejected", 4)
 		evoTestAssertNoLeak(t, res, malformedSentinel, capturePath, cfgDir, e.dataDir, e.workspace, e.base, projectID)
 
 		queryPath := evoTestFile(t, e, "query-input-malformed.json",
 			`{"query":"`+malformedSentinel+`",`)
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "recall", "--query-file", queryPath, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "recall", "invalid_query", "query rejected", 4)
 		evoTestAssertNoLeak(t, res, malformedSentinel, queryPath, cfgDir, e.dataDir, e.workspace, e.base, projectID)
@@ -1309,7 +1320,7 @@ func TestEvolutionCLI_DoesNotExposeSecrets(t *testing.T) {
 		in.FinalAnswer = "Answer includes " + assignmentSentinel
 		in.Outcome.Evidence = authSentinel
 		path := evoTestCaptureFile(t, e, "capture-secret-input.json", in)
-		res := evoTestRun(t, deps, "",
+		res := evoTestRun(t, deps,
 			"experience", "capture", "--file", path, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "capture", "sensitive_data", "sensitive data rejected", 4)
 		evoTestAssertNoLeak(t, res, authSentinel, "FAKE_TEST_ONLY_AUTH_0001", assignmentSentinel,
@@ -1318,7 +1329,7 @@ func TestEvolutionCLI_DoesNotExposeSecrets(t *testing.T) {
 		in2 := evoTestCaptureInput("evt_cli_secret_0002", "bugfix", "Fix parser for private evidence")
 		in2.Outcome.Evidence = passwordSentinel
 		path2 := evoTestCaptureFile(t, e, "capture-secret-input-2.json", in2)
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "capture", "--file", path2, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "capture", "sensitive_data", "sensitive data rejected", 4)
 		evoTestAssertNoLeak(t, res, passwordSentinel, "FAKE_TEST_ONLY_ASSIGNMENT_PASSWORD_0014",
@@ -1329,7 +1340,7 @@ func TestEvolutionCLI_DoesNotExposeSecrets(t *testing.T) {
 		cfgDir := filepath.Join(e.base, "config-credential")
 		const credentialID = "https://fake-user:FAKE_TEST_ONLY_URL_PASS_0017@example.invalid/repo.git"
 		evoTestWriteConfig(t, cfgDir, evoTestDefaultConfig("observe", e.dataDir, credentialID))
-		res := evoTestRun(t, deps, "", "experience", "list", "--config-dir", cfgDir)
+		res := evoTestRun(t, deps, "experience", "list", "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "list", "scope_rejected", "scope rejected", 2)
 		evoTestAssertNoLeak(t, res, credentialID, "fake-user", "FAKE_TEST_ONLY_URL_PASS_0017",
 			"example.invalid", cfgDir, e.dataDir, e.workspace, e.base)
@@ -1341,14 +1352,14 @@ func TestEvolutionCLI_DoesNotExposeSecrets(t *testing.T) {
 
 		capturePath := evoTestFile(t, e, "capture-malformed-sentinel.json",
 			`{"task_summary":"`+malformedSentinel+`",`)
-		res := evoTestRun(t, deps, "",
+		res := evoTestRun(t, deps,
 			"experience", "capture", "--file", capturePath, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "capture", "invalid_capture", "input rejected", 4)
 		evoTestAssertNoLeak(t, res, malformedSentinel, capturePath, cfgDir, e.dataDir, e.workspace, e.base)
 
 		queryPath := evoTestFile(t, e, "query-malformed-sentinel.json",
 			`{"query":"`+malformedSentinel+`",`)
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "recall", "--query-file", queryPath, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "recall", "invalid_query", "query rejected", 4)
 		evoTestAssertNoLeak(t, res, malformedSentinel, queryPath, cfgDir, e.dataDir, e.workspace, e.base)
@@ -1360,33 +1371,33 @@ func TestEvolutionCLI_DoesNotExposeSecrets(t *testing.T) {
 		evoTestWriteConfig(t, cfgDir, evoTestDefaultConfig("observe", e.dataDir, projectID))
 
 		badCapturePath := filepath.Join(e.base, "missing", filePathSentinel+".json")
-		res := evoTestRun(t, deps, "",
+		res := evoTestRun(t, deps,
 			"experience", "capture", "--file", badCapturePath, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "capture", "invalid_arguments", "invalid command arguments", 2)
 		evoTestAssertNoLeak(t, res, filePathSentinel, badCapturePath, cfgDir, e.dataDir, e.workspace, e.base, projectID)
 
 		badQueryPath := filepath.Join(e.base, "missing", "query-"+filePathSentinel+".json")
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "recall", "--query-file", badQueryPath, "--config-dir", cfgDir)
 		evoTestAssertFailure(t, res, "recall", "invalid_arguments", "invalid command arguments", 2)
 		evoTestAssertNoLeak(t, res, filePathSentinel, badQueryPath, cfgDir, e.dataDir, e.workspace, e.base, projectID)
 
 		badConfigDir := filepath.Join(e.base, "missing", configPathSentinel)
-		res = evoTestRun(t, deps, "", "experience", "status", "--config-dir", badConfigDir)
+		res = evoTestRun(t, deps, "experience", "status", "--config-dir", badConfigDir)
 		evoTestAssertFailure(t, res, "status", "invalid_config", "configuration rejected", 2)
 		evoTestAssertNoLeak(t, res, configPathSentinel, badConfigDir, e.dataDir, e.workspace, e.base)
 
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgDir, "--unknown-flag", flagSentinel)
 		evoTestAssertFailure(t, res, "list", "invalid_arguments", "invalid command arguments", 2)
 		evoTestAssertNoLeak(t, res, flagSentinel, cfgDir, e.dataDir, e.workspace, e.base, projectID)
 
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "status", "--config-dir", cfgDir, flagSentinel)
 		evoTestAssertFailure(t, res, "status", "invalid_arguments", "invalid command arguments", 2)
 		evoTestAssertNoLeak(t, res, flagSentinel, cfgDir, e.dataDir, e.workspace, e.base, projectID)
 
-		res = evoTestRun(t, deps, "", "experience", flagSentinel)
+		res = evoTestRun(t, deps, "experience", flagSentinel)
 		evoTestAssertFailure(t, res, "experience", "invalid_arguments", "invalid command arguments", 2)
 		evoTestAssertNoLeak(t, res, flagSentinel, cfgDir, e.dataDir, e.workspace, e.base)
 	})
@@ -1409,7 +1420,7 @@ func TestEvolutionCLI_ProjectIsolation(t *testing.T) {
 	secretAlphaSummary := "Alpha-only task summary 7f3a"
 	capturePath := evoTestCaptureFile(t, e, "capture-alpha.json",
 		evoTestCaptureInput("evt_cli_alpha_0001", "bugfix", secretAlphaSummary))
-	captureRes := evoTestRun(t, deps, "",
+	captureRes := evoTestRun(t, deps,
 		"experience", "capture", "--file", capturePath, "--config-dir", cfgA)
 	captureData := evoTestAssertSuccess(t, captureRes, "capture", 0)
 	recordA, _ := captureData["id"].(string)
@@ -1419,11 +1430,15 @@ func TestEvolutionCLI_ProjectIsolation(t *testing.T) {
 	evoTestAssertNoLeak(t, captureRes, projectA, projectB, cfgA, capturePath, e.workspace, e.dataDir, e.base)
 
 	t.Run("A sees only A and B sees no A data", func(t *testing.T) {
-		resA := evoTestRun(t, deps, "",
+		resA := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgA, "--project-id", projectA)
 		dataA := evoTestAssertSuccess(t, resA, "list", 0)
 		recordsA, ok := dataA["records"].([]any)
-		if !ok || len(recordsA) != 1 || recordsA[0].(map[string]any)["id"] != recordA {
+		if !ok || len(recordsA) != 1 {
+			t.Fatalf("A list records = %#v, want record %q", dataA["records"], recordA)
+		}
+		record, ok := recordsA[0].(map[string]any)
+		if !ok || record["id"] != recordA {
 			t.Fatalf("A list records = %#v, want record %q", dataA["records"], recordA)
 		}
 		if !strings.Contains(resA.stdout, secretAlphaSummary) {
@@ -1431,7 +1446,7 @@ func TestEvolutionCLI_ProjectIsolation(t *testing.T) {
 		}
 		evoTestAssertNoLeak(t, resA, projectA, projectB, cfgA, e.dataDir, e.workspace, e.base)
 
-		resB := evoTestRun(t, deps, "",
+		resB := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgB)
 		dataB := evoTestAssertSuccess(t, resB, "list", 0)
 		if got, ok := dataB["records"].([]any); !ok || len(got) != 0 {
@@ -1443,7 +1458,7 @@ func TestEvolutionCLI_ProjectIsolation(t *testing.T) {
 		evoTestAssertNoLeak(t, resB, projectA, projectB, cfgB, e.dataDir, e.workspace, e.base)
 
 		queryB := evoTestQueryFile(t, e, "query-b.json", "", "bugfix", "Alpha-only", []string{})
-		recallB := evoTestRun(t, deps, "",
+		recallB := evoTestRun(t, deps,
 			"experience", "recall", "--query-file", queryB, "--config-dir", cfgB)
 		dataRecallB := evoTestAssertSuccess(t, recallB, "recall", 0)
 		if got, ok := dataRecallB["hits"].([]any); !ok || len(got) != 0 {
@@ -1454,12 +1469,12 @@ func TestEvolutionCLI_ProjectIsolation(t *testing.T) {
 		}
 		evoTestAssertNoLeak(t, recallB, projectA, projectB, cfgB, queryB, e.dataDir, e.workspace, e.base)
 
-		statusB := evoTestRun(t, deps, "",
+		statusB := evoTestRun(t, deps,
 			"experience", "status", "--config-dir", cfgB)
 		evoTestStatusData(t, statusB, 0, "observe", false, false, false, false)
 		evoTestAssertNoLeak(t, statusB, projectA, projectB, cfgB, e.dataDir, e.workspace, e.base)
 
-		statusA := evoTestRun(t, deps, "",
+		statusA := evoTestRun(t, deps,
 			"experience", "status", "--config-dir", cfgA)
 		evoTestStatusData(t, statusA, 0, "observe", false, false, false, true)
 	})
@@ -1482,23 +1497,23 @@ func TestEvolutionCLI_ProjectIsolation_FlagsAndQueryScope(t *testing.T) {
 	const summary = "Scoped alpha task summary c41b"
 	capturePath := evoTestCaptureFile(t, e, "capture-scope-alpha.json",
 		evoTestCaptureInput("evt_cli_scope_0001", "bugfix", summary))
-	captureRes := evoTestRun(t, deps, "",
+	captureRes := evoTestRun(t, deps,
 		"experience", "capture", "--file", capturePath, "--config-dir", cfgA, "--project-id", projectA)
 	evoTestAssertSuccess(t, captureRes, "capture", 0)
 	evoTestAssertNoLeak(t, captureRes, projectA, projectB, cfgA, capturePath, e.dataDir, e.workspace, e.base)
 
 	t.Run("config fixed projectId requires identical flag", func(t *testing.T) {
-		mismatch := evoTestRun(t, deps, "",
+		mismatch := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgA, "--project-id", projectB)
 		evoTestAssertFailure(t, mismatch, "list", "scope_rejected", "scope rejected", 2)
 		evoTestAssertNoLeak(t, mismatch, projectA, projectB, cfgA, cfgB, e.dataDir, e.workspace, e.base)
 
-		emptyFlag := evoTestRun(t, deps, "",
+		emptyFlag := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgA, "--project-id", "")
 		evoTestAssertFailure(t, emptyFlag, "list", "scope_rejected", "scope rejected", 2)
 		evoTestAssertNoLeak(t, emptyFlag, projectA, projectB, cfgA, e.dataDir, e.workspace, e.base)
 
-		equalFlag := evoTestRun(t, deps, "",
+		equalFlag := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgA, "--project-id", projectA)
 		data := evoTestAssertSuccess(t, equalFlag, "list", 0)
 		if got, ok := data["records"].([]any); !ok || len(got) != 1 {
@@ -1508,7 +1523,7 @@ func TestEvolutionCLI_ProjectIsolation_FlagsAndQueryScope(t *testing.T) {
 	})
 
 	t.Run("empty config projectId uses explicit flag", func(t *testing.T) {
-		res := evoTestRun(t, deps, "",
+		res := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgEmpty, "--project-id", projectA)
 		data := evoTestAssertSuccess(t, res, "list", 0)
 		if got, ok := data["records"].([]any); !ok || len(got) != 1 {
@@ -1519,7 +1534,7 @@ func TestEvolutionCLI_ProjectIsolation_FlagsAndQueryScope(t *testing.T) {
 		}
 		evoTestAssertNoLeak(t, res, projectA, projectB, cfgEmpty, e.dataDir, e.workspace, e.base)
 
-		empty := evoTestRun(t, deps, "",
+		empty := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgEmpty, "--project-id", "")
 		evoTestAssertFailure(t, empty, "list", "scope_rejected", "scope rejected", 2)
 		evoTestAssertNoLeak(t, empty, projectA, projectB, cfgEmpty, e.dataDir, e.workspace, e.base)
@@ -1527,13 +1542,13 @@ func TestEvolutionCLI_ProjectIsolation_FlagsAndQueryScope(t *testing.T) {
 
 	t.Run("query file project_id mismatch is scope_rejected", func(t *testing.T) {
 		mismatchQuery := evoTestQueryFile(t, e, "query-scope-mismatch.json", projectB, "bugfix", "Scoped alpha", []string{})
-		res := evoTestRun(t, deps, "",
+		res := evoTestRun(t, deps,
 			"experience", "recall", "--query-file", mismatchQuery, "--config-dir", cfgA)
 		evoTestAssertFailure(t, res, "recall", "scope_rejected", "scope rejected", 2)
 		evoTestAssertNoLeak(t, res, projectA, projectB, cfgA, mismatchQuery, e.dataDir, e.workspace, e.base)
 
 		emptyProjectQuery := evoTestQueryFile(t, e, "query-scope-empty.json", "", "bugfix", "Scoped alpha", []string{})
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "recall", "--query-file", emptyProjectQuery, "--config-dir", cfgA)
 		data := evoTestAssertSuccess(t, res, "recall", 0)
 		if got, ok := data["hits"].([]any); !ok || len(got) != 1 {
@@ -1545,7 +1560,7 @@ func TestEvolutionCLI_ProjectIsolation_FlagsAndQueryScope(t *testing.T) {
 		evoTestAssertNoLeak(t, res, projectA, projectB, cfgA, emptyProjectQuery, e.dataDir, e.workspace, e.base)
 
 		matchProjectQuery := evoTestQueryFile(t, e, "query-scope-match.json", projectA, "bugfix", "Scoped alpha", []string{})
-		res = evoTestRun(t, deps, "",
+		res = evoTestRun(t, deps,
 			"experience", "recall", "--query-file", matchProjectQuery, "--config-dir", cfgA)
 		data = evoTestAssertSuccess(t, res, "recall", 0)
 		if got, ok := data["hits"].([]any); !ok || len(got) != 1 {
@@ -1561,7 +1576,7 @@ func TestEvolutionCLI_ProjectIsolation_FlagsAndQueryScope(t *testing.T) {
 		evoTestWriteFile(t, filepath.Join(e.base, "config.yaml"),
 			fmt.Sprintf("experience:\n  mode: \"off\"\n  dir: %q\n  projectId: \"decoy-base-project\"\n", e.dataDir))
 
-		res := evoTestRun(t, deps, "",
+		res := evoTestRun(t, deps,
 			"experience", "list", "--config-dir", cfgA)
 		data := evoTestAssertSuccess(t, res, "list", 0)
 		if got, ok := data["records"].([]any); !ok || len(got) != 1 {
@@ -1570,7 +1585,7 @@ func TestEvolutionCLI_ProjectIsolation_FlagsAndQueryScope(t *testing.T) {
 		if !strings.Contains(res.stdout, summary) {
 			t.Fatalf("explicit config-dir A did not read A data: %s", res.stdout)
 		}
-		statusRes := evoTestRun(t, deps, "",
+		statusRes := evoTestRun(t, deps,
 			"experience", "status", "--config-dir", cfgA)
 		evoTestStatusData(t, statusRes, 0, "observe", false, false, false, true)
 		evoTestAssertNoLeak(t, res, "decoy-workspace-project", "decoy-base-project", projectA, projectB, cfgA, e.dataDir, e.workspace, e.base)

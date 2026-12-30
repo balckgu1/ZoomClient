@@ -20,11 +20,15 @@ func acquirePlatformProjectLock(project *storeDir) (*os.File, error) {
 		return nil, storeIO("open project directory for lock")
 	}
 	if err := syscall.Flock(int(directory.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = directory.Close()
+		operationErr := storeIO("lock project directory")
 		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-			return nil, storeBusy("project directory locked")
+			operationErr = storeBusy("project directory locked")
 		}
-		return nil, storeIO("lock project directory")
+		return nil, mergeStoreCleanupError(
+			operationErr,
+			directory.Close(),
+			"close project directory",
+		)
 	}
 	return directory, nil
 }
@@ -32,8 +36,11 @@ func acquirePlatformProjectLock(project *storeDir) (*os.File, error) {
 func securePlatformLockFile(file *os.File, afterLockHeld func() error) (*os.File, error) {
 	if afterLockHeld != nil {
 		if err := afterLockHeld(); err != nil {
-			_ = file.Close()
-			return nil, storeIO("run after platform lock held hook")
+			return nil, mergeStoreCleanupError(
+				storeIO("run after platform lock held hook"),
+				file.Close(),
+				"close lock file",
+			)
 		}
 	}
 	return file, nil

@@ -325,8 +325,8 @@ func TestEffectiveMode_KillSwitchContextErrors(t *testing.T) {
 			)
 
 			got, err := service.EffectiveMode(context.Background())
-			if err != wantErr {
-				t.Fatalf("EffectiveMode error = %v, want exact %v", err, wantErr)
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("EffectiveMode error = %v, want %v", err, wantErr)
 			}
 			if got != (EffectiveMode{}) {
 				t.Fatalf("EffectiveMode = %#v, want zero", got)
@@ -409,8 +409,8 @@ func TestEffectiveMode_ContextAndDependencyOrdering(t *testing.T) {
 		cancel()
 
 		got, err := service.EffectiveMode(ctx)
-		if err != context.Canceled {
-			t.Fatalf("EffectiveMode error = %v, want exact context.Canceled", err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("EffectiveMode error = %v, want context.Canceled", err)
 		}
 		if got != (EffectiveMode{}) {
 			t.Fatalf("EffectiveMode = %#v, want zero", got)
@@ -427,8 +427,8 @@ func TestEffectiveMode_ContextAndDependencyOrdering(t *testing.T) {
 		cancel()
 
 		got, err := service.EffectiveMode(ctx)
-		if err != context.Canceled {
-			t.Fatalf("EffectiveMode error = %v, want exact context.Canceled", err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("EffectiveMode error = %v, want context.Canceled", err)
 		}
 		if got != (EffectiveMode{}) {
 			t.Fatalf("EffectiveMode = %#v, want zero", got)
@@ -447,7 +447,8 @@ func TestEffectiveMode_ContextAndDependencyOrdering(t *testing.T) {
 			},
 		)
 
-		got, err := service.EffectiveMode(nil)
+		var nilContext context.Context
+		got, err := service.EffectiveMode(nilContext)
 		if !errors.Is(err, ErrInvalidConfig) {
 			t.Fatalf("EffectiveMode error = %v, want ErrInvalidConfig", err)
 		}
@@ -478,8 +479,8 @@ func TestEffectiveMode_ContextAndDependencyOrdering(t *testing.T) {
 		defer cancel()
 
 		got, err := service.EffectiveMode(ctx)
-		if err != context.DeadlineExceeded {
-			t.Fatalf("EffectiveMode error = %v, want exact context.DeadlineExceeded", err)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("EffectiveMode error = %v, want context.DeadlineExceeded", err)
 		}
 		if got != (EffectiveMode{}) {
 			t.Fatalf("EffectiveMode = %#v, want zero", got)
@@ -509,8 +510,8 @@ func TestEffectiveMode_ContextAndDependencyOrdering(t *testing.T) {
 		)
 
 		got, err := service.EffectiveMode(ctx)
-		if err != context.Canceled {
-			t.Fatalf("EffectiveMode error = %v, want exact context.Canceled", err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("EffectiveMode error = %v, want context.Canceled", err)
 		}
 		if got != (EffectiveMode{}) {
 			t.Fatalf("EffectiveMode = %#v, want zero", got)
@@ -540,8 +541,8 @@ func TestEffectiveMode_ContextAndDependencyOrdering(t *testing.T) {
 		)
 
 		got, err := service.EffectiveMode(ctx)
-		if err != context.Canceled {
-			t.Fatalf("EffectiveMode error = %v, want exact context.Canceled", err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("EffectiveMode error = %v, want context.Canceled", err)
 		}
 		if got != (EffectiveMode{}) {
 			t.Fatalf("EffectiveMode = %#v, want zero", got)

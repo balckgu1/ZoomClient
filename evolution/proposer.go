@@ -160,11 +160,11 @@ func (p *StructuredProposer) Propose(
 		},
 	}
 
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return Candidate{}, err
 	}
 	response, chatErr := p.chat.Chat(p.model, messages, nil, nil)
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return Candidate{}, err
 	}
 	if chatErr != nil {

@@ -156,7 +156,7 @@ func TestStaleDetection_InvalidatesAllDependencies(t *testing.T) {
 		if err != nil {
 			t.Fatalf("projectDir: %v", err)
 		}
-		if err := os.Remove(filepath.Join(
+		if err = os.Remove(filepath.Join(
 			projectDir,
 			storeCandidatesDirectoryName,
 			graph.candidate.ID+".json",
@@ -236,7 +236,8 @@ func TestStaleDetection_InvalidatesAllDependencies(t *testing.T) {
 
 		t.Run("guards", func(t *testing.T) {
 			store, service := newStaleHarness(t, f, graph, true)
-			_, err := service.CheckStale(nil, graph.version.ID)
+			var nilContext context.Context
+			_, err := service.CheckStale(nilContext, graph.version.ID)
 			requireErrorIs(t, err, ErrInvalidConfig)
 
 			missing, err := NewService(

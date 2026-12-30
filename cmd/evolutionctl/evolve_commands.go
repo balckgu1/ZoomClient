@@ -171,7 +171,7 @@ var evolveCLISubcommandRequiredFlags = map[string][]string{
 func runEvolveCLI(
 	args []string,
 	stdin io.Reader,
-	stdout, stderr io.Writer,
+	stdout io.Writer,
 	deps evolveCLIDeps,
 ) int {
 	if stdout == nil {
@@ -491,13 +491,13 @@ func setupEvolveCLISession(
 	// the kill switch or experience service, so they also never need workspace,
 	// project, or evolution data-root resolution.
 	if !configuredValid || configuredMode != evolution.ModeEvaluate {
-		effective, err := observeEvolveEffectiveMode(
+		effective, effectiveErr := observeEvolveEffectiveMode(
 			evolutionConfig,
 			"",
 			serviceDeps,
 		)
-		if err != nil {
-			f := mapEvolveCLIError(err)
+		if effectiveErr != nil {
+			f := mapEvolveCLIError(effectiveErr)
 			return nil, &f
 		}
 		if plan.forward {
@@ -923,14 +923,14 @@ func runEvolveValidate(
 	if err != nil {
 		return cliFailureResult(mapEvolveCLIInputError(err))
 	}
-	if err := inspectEvolveCLIJSON(data); err != nil {
+	if err = inspectEvolveCLIJSON(data); err != nil {
 		return cliFailureResult(mapEvolveCLIError(err))
 	}
 	candidate, err := evolution.DecodeCandidate(data)
 	if err != nil {
 		return cliFailureResult(mapEvolveCLIError(err))
 	}
-	if err := session.service.ValidateCandidate(
+	if err = session.service.ValidateCandidate(
 		context.Background(),
 		candidate,
 	); err != nil {
@@ -959,7 +959,7 @@ func runEvolveImportReport(
 	if err != nil {
 		return cliFailureResult(mapEvolveCLIInputError(err))
 	}
-	if err := inspectEvolveCLIJSON(data); err != nil {
+	if err = inspectEvolveCLIJSON(data); err != nil {
 		return cliFailureResult(mapEvolveCLIError(err))
 	}
 	report, err := evolution.DecodeRunnerReport(data)
@@ -1016,7 +1016,7 @@ func runEvolveConfirmFinal(
 	if err != nil {
 		return cliFailureResult(mapEvolveCLIInputError(err))
 	}
-	if err := inspectEvolveCLIJSON(data); err != nil {
+	if err = inspectEvolveCLIJSON(data); err != nil {
 		return cliFailureResult(mapEvolveCLIError(err))
 	}
 	report, err := evolution.DecodeRunnerReport(data)
@@ -1126,7 +1126,7 @@ func readEvolveCLIInput(
 	path string,
 	stdin io.Reader,
 	maxBytes int64,
-) ([]byte, error) {
+) (data []byte, returnErr error) {
 	var input io.Reader
 	if path == "-" {
 		if stdin == nil {
@@ -1138,13 +1138,18 @@ func readEvolveCLIInput(
 		if err != nil {
 			return nil, err
 		}
-		defer file.Close()
+		defer func() {
+			if closeErr := file.Close(); closeErr != nil && returnErr == nil {
+				data = nil
+				returnErr = closeErr
+			}
+		}()
 		input = file
 	}
 
-	data, err := io.ReadAll(io.LimitReader(input, maxBytes+1))
-	if err != nil {
-		return nil, err
+	data, readErr := io.ReadAll(io.LimitReader(input, maxBytes+1))
+	if readErr != nil {
+		return nil, readErr
 	}
 	if int64(len(data)) > maxBytes {
 		return nil, errEvolveCLIInputTooLarge
@@ -1220,8 +1225,11 @@ func inspectEvolveStrictJSON(data []byte) (map[string]struct{}, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 
-	keys, err := inspectEvolveJSONValue(decoder, 1)
-	if err != nil {
+	rootKeys := map[string]struct{}(nil)
+	if trimmed[0] == '{' {
+		rootKeys = make(map[string]struct{})
+	}
+	if err := inspectEvolveJSONValue(decoder, 1, rootKeys); err != nil {
 		return nil, err
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
@@ -1230,88 +1238,95 @@ func inspectEvolveStrictJSON(data []byte) (map[string]struct{}, error) {
 		}
 		return nil, err
 	}
-	return keys, nil
+	return rootKeys, nil
 }
 
 func inspectEvolveJSONObjectBody(
 	decoder *json.Decoder,
 	depth int,
-) (map[string]struct{}, error) {
-	keys := make(map[string]struct{})
+	keys map[string]struct{},
+) error {
+	if keys == nil {
+		keys = make(map[string]struct{})
+	}
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		key, ok := token.(string)
 		if !ok {
-			return nil, fmt.Errorf("object key is not string")
+			return fmt.Errorf("object key is not string")
 		}
 		if _, duplicate := keys[key]; duplicate {
-			return nil, fmt.Errorf("duplicate object key")
+			return fmt.Errorf("duplicate object key")
 		}
 		keys[key] = struct{}{}
-		if _, err := inspectEvolveJSONValue(decoder, depth+1); err != nil {
-			return nil, err
+		if err := inspectEvolveJSONValue(decoder, depth+1, nil); err != nil {
+			return err
 		}
 	}
-	return keys, nil
+	return nil
 }
 
 func inspectEvolveJSONValue(
 	decoder *json.Decoder,
 	depth int,
-) (map[string]struct{}, error) {
+	objectKeys map[string]struct{},
+) error {
 	token, err := decoder.Token()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	delim, ok := token.(json.Delim)
 	if !ok {
 		switch token.(type) {
 		case nil, bool, json.Number, float64, string:
-			return nil, nil
+			return nil
 		default:
-			return nil, fmt.Errorf("unsupported json value")
+			return fmt.Errorf("unsupported json value")
 		}
 	}
 
 	switch delim {
 	case '{':
 		if depth > maxJSONDepth {
-			return nil, fmt.Errorf("json depth exceeds %d", maxJSONDepth)
+			return fmt.Errorf("json depth exceeds %d", maxJSONDepth)
 		}
-		keys, err := inspectEvolveJSONObjectBody(decoder, depth)
-		if err != nil {
-			return nil, err
+		if err := inspectEvolveJSONObjectBody(
+			decoder,
+			depth,
+			objectKeys,
+		); err != nil {
+			return err
 		}
 		closing, err := decoder.Token()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if closing != json.Delim('}') {
-			return nil, fmt.Errorf("unterminated object")
+			return fmt.Errorf("unterminated object")
 		}
-		return keys, nil
+		return nil
 	case '[':
 		if depth > maxJSONDepth {
-			return nil, fmt.Errorf("json depth exceeds %d", maxJSONDepth)
+			return fmt.Errorf("json depth exceeds %d", maxJSONDepth)
 		}
 		for decoder.More() {
-			if _, err := inspectEvolveJSONValue(decoder, depth+1); err != nil {
-				return nil, err
+			if err := inspectEvolveJSONValue(decoder, depth+1, nil); err != nil {
+				return err
 			}
 		}
 		closing, err := decoder.Token()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if closing != json.Delim(']') {
-			return nil, fmt.Errorf("unterminated array")
+			return fmt.Errorf("unterminated array")
 		}
-		return nil, nil
+		return nil
 	default:
-		return nil, fmt.Errorf("unexpected json delimiter")
+		return fmt.Errorf("unexpected json delimiter")
 	}
 }
 

@@ -38,7 +38,7 @@ func TestEvolveCLI_RealFileRecoveryRollbackUnderKillSwitch(t *testing.T) {
 			secondManifest,
 		)
 	}
-	thirdID, _ := evolveCLITestPrepareVersionViaCLI(
+	thirdID := evolveCLITestPrepareVersionViaCLI(
 		t,
 		fixture,
 		evolveCLITestProposer{
@@ -155,7 +155,7 @@ func TestEvolveCLI_RealFileRecoveryRollbackUnderKillSwitch(t *testing.T) {
 		0,
 	)
 	if evolveCLITestString(t, rollbackData, "active_version_id") != firstID ||
-		evolveCLITestInt64(t, rollbackData, "generation") !=
+		evolveCLITestGeneration(t, rollbackData) !=
 			beforeMarker.Generation+1 {
 		t.Fatalf("rollback data = %#v", rollbackData)
 	}

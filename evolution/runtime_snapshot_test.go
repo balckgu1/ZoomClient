@@ -93,8 +93,9 @@ func TestPrepareRuntimeSnapshot_RejectsDisabledAndIncompleteRuntime(t *testing.T
 		graph := newStaleGraph(t, f, storeBaseParentVersionID)
 		store, service := newStaleHarness(t, f, graph, true)
 		dataRoot := t.TempDir()
+		var nilContext context.Context
 
-		_, err := PrepareRuntimeSnapshot(nil, dataRoot, service)
+		_, err := PrepareRuntimeSnapshot(nilContext, dataRoot, service)
 		requireErrorIs(t, err, ErrInvalidConfig)
 		if store.activeCalls != 0 {
 			t.Fatalf("nil context read active manifest %d times", store.activeCalls)
@@ -712,7 +713,7 @@ func TestPrepareRuntimeSnapshot_CorruptAndMissingArtifacts(t *testing.T) {
 				storeArtifactsDirectoryName,
 				graph.candidate.Artifacts[0].SHA256+".data",
 			)
-			if _, err := os.Stat(artifactPath); err != nil {
+			if _, err = os.Stat(artifactPath); err != nil {
 				t.Fatalf("stat stored artifact: %v", err)
 			}
 			testCase.mutate(t, artifactPath)

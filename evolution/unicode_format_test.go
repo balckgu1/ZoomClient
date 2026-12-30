@@ -53,7 +53,6 @@ func TestEvolutionValidationRejectsUnicodeFormatControls(t *testing.T) {
 			if err := validateStoreText(
 				"stored"+testCase.value+"text",
 				"stored text",
-				false,
 			); !errors.Is(err, ErrCorruptStore) {
 				t.Fatalf("validateStoreText() error = %v, want ErrCorruptStore", err)
 			}

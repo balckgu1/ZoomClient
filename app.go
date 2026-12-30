@@ -54,7 +54,13 @@ func loadStartupSkillRegistry(log *zap.Logger, dirs []string) *skills.SkillRegis
 			zap.String("category", startupSkillLoadFailedCategory),
 		)
 	}
-	registry, _ = skills.NewSkillRegistry("")
+	registry, err = skills.NewSkillRegistry("")
+	if err != nil && log != nil {
+		log.Warn(
+			"skill registry fallback failed",
+			zap.String("category", startupSkillLoadFailedCategory),
+		)
+	}
 	return registry
 }
 

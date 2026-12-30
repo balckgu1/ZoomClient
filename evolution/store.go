@@ -130,77 +130,10 @@ func (s *FileVersionStore) projectDir(projectHash string) (string, error) {
 	return filepath.Join(s.root, storeProjectsDirectoryName, projectHash), nil
 }
 
-func (s *FileVersionStore) projectDirValidated(projectHash string) string {
-	return filepath.Join(s.root, storeProjectsDirectoryName, projectHash)
-}
-
-func (s *FileVersionStore) activePath(projectHash string) string {
-	return filepath.Join(s.projectDirValidated(projectHash), storeActiveFileName)
-}
-
-func (s *FileVersionStore) lockPath(projectHash string) string {
-	return filepath.Join(s.projectDirValidated(projectHash), storeLockFileName)
-}
-
-func (s *FileVersionStore) candidatePath(projectHash, candidateID string) (string, error) {
-	if err := validateCandidateID(candidateID); err != nil {
-		return "", err
-	}
-	return filepath.Join(
-		s.projectDirValidated(projectHash),
-		storeCandidatesDirectoryName,
-		candidateID+".json",
-	), nil
-}
-
-func (s *FileVersionStore) artifactPath(projectHash, sha256 string) (string, error) {
-	if err := validateSHA256Value(sha256); err != nil {
-		return "", err
-	}
-	return filepath.Join(
-		s.projectDirValidated(projectHash),
-		storeArtifactsDirectoryName,
-		sha256+".data",
-	), nil
-}
-
-func (s *FileVersionStore) rawReportPath(projectHash, rawSHA256 string) (string, error) {
-	if err := validateSHA256Value(rawSHA256); err != nil {
-		return "", err
-	}
-	return filepath.Join(
-		s.projectDirValidated(projectHash),
-		storeRawReportsDirectoryName,
-		rawSHA256+".json",
-	), nil
-}
-
-func (s *FileVersionStore) reportPath(projectHash, reportID string) (string, error) {
-	if err := validateReportID(reportID); err != nil {
-		return "", err
-	}
-	return filepath.Join(
-		s.projectDirValidated(projectHash),
-		storeReportsDirectoryName,
-		reportID+".json",
-	), nil
-}
-
-func (s *FileVersionStore) versionPath(projectHash, versionID string) (string, error) {
-	if err := validateVersionID(versionID); err != nil {
-		return "", err
-	}
-	return filepath.Join(
-		s.projectDirValidated(projectHash),
-		storeVersionsDirectoryName,
-		versionID+".json",
-	), nil
-}
-
 func (s *FileVersionStore) openDataRoot(create bool) (*storeDir, error) {
 	root, err := os.OpenRoot(s.dataRoot)
 	if errors.Is(err, os.ErrNotExist) && create {
-		if err := os.MkdirAll(s.dataRoot, 0o700); err != nil {
+		if err = os.MkdirAll(s.dataRoot, 0o700); err != nil {
 			return nil, storeIO("create data root")
 		}
 		root, err = os.OpenRoot(s.dataRoot)
@@ -220,9 +153,12 @@ func (s *FileVersionStore) openControlledRoot(create bool) (*storeDir, error) {
 		return nil, err
 	}
 	controlled, childErr := openChildStoreDir(base, storeControlledDirectoryName, create)
-	_ = base.close()
+	closeErr := base.close()
 	if childErr != nil {
-		return nil, childErr
+		return nil, mergeStoreCleanupError(childErr, closeErr, "close data root")
+	}
+	if closeErr != nil {
+		return nil, storeIO("close data root")
 	}
 	return controlled, nil
 }
@@ -233,9 +169,12 @@ func (s *FileVersionStore) openProjectsRoot(create bool) (*storeDir, error) {
 		return nil, err
 	}
 	projects, childErr := openChildStoreDir(controlled, storeProjectsDirectoryName, create)
-	_ = controlled.close()
+	closeErr := controlled.close()
 	if childErr != nil {
-		return nil, childErr
+		return nil, mergeStoreCleanupError(childErr, closeErr, "close controlled root")
+	}
+	if closeErr != nil {
+		return nil, storeIO("close controlled root")
 	}
 	return projects, nil
 }
@@ -252,9 +191,12 @@ func (s *FileVersionStore) openProjectRoot(
 		return nil, err
 	}
 	project, childErr := openChildStoreDir(projects, projectHash, create)
-	_ = projects.close()
+	closeErr := projects.close()
 	if childErr != nil {
-		return nil, childErr
+		return nil, mergeStoreCleanupError(childErr, closeErr, "close projects root")
+	}
+	if closeErr != nil {
+		return nil, storeIO("close projects root")
 	}
 	return project, nil
 }
@@ -291,24 +233,40 @@ func openChildStoreDir(parent *storeDir, name string, create bool) (*storeDir, e
 	}
 	opened, err := root.Stat(".")
 	if err != nil {
-		_ = root.Close()
-		return nil, storeIO("stat opened storage directory")
+		return nil, mergeStoreCleanupError(
+			storeIO("stat opened storage directory"),
+			root.Close(),
+			"close storage directory",
+		)
 	}
 	if !isSafeStoreDirectory(opened) || !os.SameFile(info, opened) {
-		_ = root.Close()
-		return nil, storeCorrupt("storage directory identity changed")
+		return nil, mergeStoreCleanupError(
+			storeCorrupt("storage directory identity changed"),
+			root.Close(),
+			"close storage directory",
+		)
 	}
 	after, err := parent.root.Lstat(name)
 	if err != nil {
-		_ = root.Close()
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, storeCorrupt("storage directory replaced")
+			return nil, mergeStoreCleanupError(
+				storeCorrupt("storage directory replaced"),
+				root.Close(),
+				"close storage directory",
+			)
 		}
-		return nil, storeIO("restat storage directory")
+		return nil, mergeStoreCleanupError(
+			storeIO("restat storage directory"),
+			root.Close(),
+			"close storage directory",
+		)
 	}
 	if !isSafeStoreDirectory(after) || !os.SameFile(opened, after) {
-		_ = root.Close()
-		return nil, storeCorrupt("storage directory replaced")
+		return nil, mergeStoreCleanupError(
+			storeCorrupt("storage directory replaced"),
+			root.Close(),
+			"close storage directory",
+		)
 	}
 	return &storeDir{root: root, path: fullPath}, nil
 }
@@ -331,11 +289,11 @@ func isSafeStoreFile(info os.FileInfo) bool {
 
 // Active strictly decodes and verifies the current manifest plus the complete
 // active version graph. A missing active.json returns ErrNotFound.
-func (s *FileVersionStore) Active(ctx context.Context, projectHash string) (ActiveManifest, error) {
-	if err := storeContextErr(ctx); err != nil {
+func (s *FileVersionStore) Active(ctx context.Context, projectHash string) (manifest ActiveManifest, err error) {
+	if err = storeContextErr(ctx); err != nil {
 		return ActiveManifest{}, err
 	}
-	if _, err := s.projectDir(projectHash); err != nil {
+	if _, err = s.projectDir(projectHash); err != nil {
 		return ActiveManifest{}, err
 	}
 	project, err := s.openProjectRoot(projectHash, false)
@@ -345,13 +303,15 @@ func (s *FileVersionStore) Active(ctx context.Context, projectHash string) (Acti
 		}
 		return ActiveManifest{}, err
 	}
-	defer project.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, project.close(), "close project directory")
+	}()
 
-	manifest, err := s.loadActiveManifestAt(project)
+	manifest, err = s.loadActiveManifestAt(project)
 	if err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := s.validateActiveGraphAt(project, projectHash, manifest, false); err != nil {
+	if err = s.validateActiveGraphAt(project, projectHash, manifest, false); err != nil {
 		return ActiveManifest{}, err
 	}
 	return manifest, nil
@@ -364,13 +324,13 @@ func (s *FileVersionStore) SaveCandidate(
 	projectHash string,
 	c Candidate,
 ) (err error) {
-	if err := storeContextErr(ctx); err != nil {
+	if err = storeContextErr(ctx); err != nil {
 		return err
 	}
-	if _, err := s.projectDir(projectHash); err != nil {
+	if _, err = s.projectDir(projectHash); err != nil {
 		return err
 	}
-	if err := ValidateCandidate(c); err != nil {
+	if err = ValidateCandidate(c); err != nil {
 		return err
 	}
 	if c.ProjectIDHash != projectHash {
@@ -405,12 +365,14 @@ func (s *FileVersionStore) SaveCandidate(
 	if err != nil {
 		return err
 	}
-	defer artifactsDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, artifactsDir.close(), "close artifacts directory")
+	}()
 	for _, artifact := range c.Artifacts {
-		if err := validateSHA256Value(artifact.SHA256); err != nil {
+		if err = validateSHA256Value(artifact.SHA256); err != nil {
 			return err
 		}
-		if err := s.storeExactImmutableBytesAt(
+		if err = s.storeExactImmutableBytesAt(
 			artifactsDir,
 			artifact.SHA256+".data",
 			[]byte(artifact.Content),
@@ -420,14 +382,16 @@ func (s *FileVersionStore) SaveCandidate(
 		}
 	}
 
-	if err := validateCandidateID(c.ID); err != nil {
+	if err = validateCandidateID(c.ID); err != nil {
 		return err
 	}
 	candidatesDir, err := openChildStoreDir(lock.project, storeCandidatesDirectoryName, true)
 	if err != nil {
 		return err
 	}
-	defer candidatesDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, candidatesDir.close(), "close candidates directory")
+	}()
 	candidateName := c.ID + ".json"
 	existing, exists, err := s.readExistingFileAt(
 		candidatesDir,
@@ -454,10 +418,10 @@ func (s *FileVersionStore) SaveRawReport(
 	projectHash string,
 	r RunnerReport,
 ) (err error) {
-	if err := storeContextErr(ctx); err != nil {
+	if err = storeContextErr(ctx); err != nil {
 		return err
 	}
-	if _, err := s.projectDir(projectHash); err != nil {
+	if _, err = s.projectDir(projectHash); err != nil {
 		return err
 	}
 	if r.ProjectIDHash != projectHash {
@@ -476,14 +440,16 @@ func (s *FileVersionStore) SaveRawReport(
 		err = joinStoreLockError(err, s.releaseProjectLock(lock))
 	}()
 
-	if err := validateSHA256Value(r.ContentSHA256); err != nil {
+	if err = validateSHA256Value(r.ContentSHA256); err != nil {
 		return err
 	}
 	rawDir, err := openChildStoreDir(lock.project, storeRawReportsDirectoryName, true)
 	if err != nil {
 		return err
 	}
-	defer rawDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, rawDir.close(), "close raw reports directory")
+	}()
 	rawName := r.ContentSHA256 + ".json"
 	existing, exists, err := s.readExistingFileAt(rawDir, rawName, maxRawReportJSONBytes)
 	if err != nil {
@@ -510,14 +476,14 @@ func (s *FileVersionStore) SaveRawReport(
 func (s *FileVersionStore) LoadRawReport(
 	ctx context.Context,
 	projectHash, rawSHA256 string,
-) (RunnerReport, error) {
-	if err := storeContextErr(ctx); err != nil {
+) (report RunnerReport, err error) {
+	if err = storeContextErr(ctx); err != nil {
 		return RunnerReport{}, err
 	}
-	if _, err := s.projectDir(projectHash); err != nil {
+	if _, err = s.projectDir(projectHash); err != nil {
 		return RunnerReport{}, err
 	}
-	if err := validateSHA256Value(rawSHA256); err != nil {
+	if err = validateSHA256Value(rawSHA256); err != nil {
 		return RunnerReport{}, err
 	}
 	project, err := s.openProjectRoot(projectHash, false)
@@ -527,8 +493,10 @@ func (s *FileVersionStore) LoadRawReport(
 		}
 		return RunnerReport{}, err
 	}
-	defer project.close()
-	report, err := s.loadRawReportBySHAAt(project, rawSHA256, false)
+	defer func() {
+		err = mergeStoreCleanupError(err, project.close(), "close project directory")
+	}()
+	report, err = s.loadRawReportBySHAAt(project, rawSHA256, false)
 	if err != nil {
 		return RunnerReport{}, err
 	}
@@ -542,10 +510,10 @@ func (s *FileVersionStore) SaveReport(
 	projectHash string,
 	r EvaluationReport,
 ) (err error) {
-	if err := storeContextErr(ctx); err != nil {
+	if err = storeContextErr(ctx); err != nil {
 		return err
 	}
-	if _, err := s.projectDir(projectHash); err != nil {
+	if _, err = s.projectDir(projectHash); err != nil {
 		return err
 	}
 	if r.ProjectIDHash != projectHash {
@@ -575,14 +543,16 @@ func (s *FileVersionStore) SaveReport(
 		return storeCorrupt("stored raw report")
 	}
 
-	if err := validateReportID(r.ID); err != nil {
+	if err = validateReportID(r.ID); err != nil {
 		return err
 	}
 	reportsDir, err := openChildStoreDir(lock.project, storeReportsDirectoryName, true)
 	if err != nil {
 		return err
 	}
-	defer reportsDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, reportsDir.close(), "close reports directory")
+	}()
 	reportName := r.ID + ".json"
 	existing, exists, err := s.readExistingFileAt(
 		reportsDir,
@@ -606,7 +576,7 @@ func (s *FileVersionStore) SaveReport(
 		return nil
 	}
 	if r.Raw.Kind == ReportFinal {
-		reports, err := s.listEvaluationReportsAt(lock.project, projectHash, false)
+		reports, err := s.listEvaluationReportsAt(lock.project, false)
 		if err != nil {
 			return err
 		}
@@ -634,10 +604,10 @@ func (s *FileVersionStore) SaveVersion(
 	projectHash string,
 	v Version,
 ) (err error) {
-	if err := storeContextErr(ctx); err != nil {
+	if err = storeContextErr(ctx); err != nil {
 		return err
 	}
-	if _, err := s.projectDir(projectHash); err != nil {
+	if _, err = s.projectDir(projectHash); err != nil {
 		return err
 	}
 	if v.ProjectIDHash != projectHash {
@@ -656,7 +626,7 @@ func (s *FileVersionStore) SaveVersion(
 		err = joinStoreLockError(err, s.releaseProjectLock(lock))
 	}()
 
-	if _, err := s.validateVersionGraphAt(
+	if _, err = s.validateVersionGraphAt(
 		lock.project,
 		projectHash,
 		v,
@@ -667,14 +637,16 @@ func (s *FileVersionStore) SaveVersion(
 		return err
 	}
 
-	if err := validateVersionID(v.ID); err != nil {
+	if err = validateVersionID(v.ID); err != nil {
 		return err
 	}
 	versionsDir, err := openChildStoreDir(lock.project, storeVersionsDirectoryName, true)
 	if err != nil {
 		return err
 	}
-	defer versionsDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, versionsDir.close(), "close versions directory")
+	}()
 	versionName := v.ID + ".json"
 	existing, exists, err := s.readExistingFileAt(
 		versionsDir,
@@ -706,14 +678,14 @@ func (s *FileVersionStore) FindReports(
 	ctx context.Context,
 	projectHash string,
 	f ReportFilter,
-) ([]EvaluationReport, error) {
-	if err := storeContextErr(ctx); err != nil {
+) (result []EvaluationReport, err error) {
+	if err = storeContextErr(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := s.projectDir(projectHash); err != nil {
+	if _, err = s.projectDir(projectHash); err != nil {
 		return nil, err
 	}
-	if err := validateReportFilter(f); err != nil {
+	if err = validateReportFilter(f); err != nil {
 		return nil, err
 	}
 
@@ -724,8 +696,10 @@ func (s *FileVersionStore) FindReports(
 		}
 		return nil, err
 	}
-	defer project.close()
-	reports, err := s.listEvaluationReportsAt(project, projectHash, false)
+	defer func() {
+		err = mergeStoreCleanupError(err, project.close(), "close project directory")
+	}()
+	reports, err := s.listEvaluationReportsAt(project, false)
 	if err != nil {
 		return nil, err
 	}
@@ -745,16 +719,16 @@ func (s *FileVersionStore) Publish(
 	ctx context.Context,
 	projectHash, expectedParentVersionID, versionID string,
 ) (manifest ActiveManifest, err error) {
-	if err := storeContextErr(ctx); err != nil {
+	if err = storeContextErr(ctx); err != nil {
 		return ActiveManifest{}, err
 	}
-	if _, err := s.projectDir(projectHash); err != nil {
+	if _, err = s.projectDir(projectHash); err != nil {
 		return ActiveManifest{}, err
 	}
 	if !parentVersionRe.MatchString(expectedParentVersionID) {
 		return ActiveManifest{}, storeInvalidArgument("expected parent version")
 	}
-	if err := validateVersionID(versionID); err != nil {
+	if err = validateVersionID(versionID); err != nil {
 		return ActiveManifest{}, err
 	}
 
@@ -773,17 +747,17 @@ func (s *FileVersionStore) Publish(
 	}
 
 	if activeExists && active.ActiveVersionID == versionID {
-		version, err := s.loadVersionFileAt(lock.project, versionID)
-		if err != nil {
-			if errors.Is(err, ErrIO) {
-				return ActiveManifest{}, err
+		loadedVersion, loadErr := s.loadVersionFileAt(lock.project, versionID)
+		if loadErr != nil {
+			if errors.Is(loadErr, ErrIO) {
+				return ActiveManifest{}, loadErr
 			}
 			return ActiveManifest{}, storeCorrupt("active version")
 		}
-		if version.ParentVersionID != expectedParentVersionID {
+		if loadedVersion.ParentVersionID != expectedParentVersionID {
 			return ActiveManifest{}, storeCASConflict("version parent")
 		}
-		if err := s.validateActiveGraphAt(lock.project, projectHash, active, false); err != nil {
+		if err = s.validateActiveGraphAt(lock.project, projectHash, active, false); err != nil {
 			return ActiveManifest{}, err
 		}
 		return active, nil
@@ -793,7 +767,7 @@ func (s *FileVersionStore) Publish(
 	var generation int64
 	var previousGood string
 	if activeExists {
-		if err := s.validateActiveGraphAt(lock.project, projectHash, active, false); err != nil {
+		if err = s.validateActiveGraphAt(lock.project, projectHash, active, false); err != nil {
 			return ActiveManifest{}, err
 		}
 		if active.ActiveVersionID != expectedParentVersionID {
@@ -838,7 +812,7 @@ func (s *FileVersionStore) Publish(
 		return ActiveManifest{}, err
 	}
 	if activeExists {
-		if err := validateFrozenDependenciesUnchanged(active.Dependencies, graph.dependencies); err != nil {
+		if err = validateFrozenDependenciesUnchanged(active.Dependencies, graph.dependencies); err != nil {
 			return ActiveManifest{}, err
 		}
 	}
@@ -864,7 +838,7 @@ func (s *FileVersionStore) Publish(
 	if err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := s.writeAtomicBytesAt(
+	if err = s.writeAtomicBytesAt(
 		lock.project,
 		storeActiveFileName,
 		encoded,
@@ -882,13 +856,13 @@ func (s *FileVersionStore) Rollback(
 	ctx context.Context,
 	projectHash, expectedActiveVersionID string,
 ) (manifest ActiveManifest, err error) {
-	if err := storeContextErr(ctx); err != nil {
+	if err = storeContextErr(ctx); err != nil {
 		return ActiveManifest{}, err
 	}
-	if _, err := s.projectDir(projectHash); err != nil {
+	if _, err = s.projectDir(projectHash); err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := validateVersionID(expectedActiveVersionID); err != nil {
+	if err = validateVersionID(expectedActiveVersionID); err != nil {
 		return ActiveManifest{}, err
 	}
 
@@ -907,7 +881,7 @@ func (s *FileVersionStore) Rollback(
 	if active.ActiveVersionID != expectedActiveVersionID {
 		return ActiveManifest{}, storeCASConflict("active version")
 	}
-	if err := s.validateActiveGraphAt(lock.project, projectHash, active, false); err != nil {
+	if err = s.validateActiveGraphAt(lock.project, projectHash, active, false); err != nil {
 		return ActiveManifest{}, err
 	}
 	if active.PreviousGoodVersionID == "" {
@@ -932,7 +906,7 @@ func (s *FileVersionStore) Rollback(
 	if err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := validateFrozenDependenciesUnchanged(active.Dependencies, graph.dependencies); err != nil {
+	if err = validateFrozenDependenciesUnchanged(active.Dependencies, graph.dependencies); err != nil {
 		return ActiveManifest{}, err
 	}
 
@@ -961,7 +935,7 @@ func (s *FileVersionStore) Rollback(
 	if err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := s.writeAtomicBytesAt(
+	if err = s.writeAtomicBytesAt(
 		lock.project,
 		storeActiveFileName,
 		encoded,
@@ -1043,7 +1017,9 @@ func (s *FileVersionStore) health(
 		}
 		return false, true, nil
 	}
-	defer project.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, project.close(), "close project directory")
+	}()
 
 	var lockMarkerErr error
 	lstatLockMarker := func() (os.FileInfo, error) {
@@ -1098,7 +1074,11 @@ func (s *FileVersionStore) health(
 						lockBusy = false
 					}
 				}
-				_ = lockFile.Close()
+				lockMarkerErr = mergeStoreCleanupError(
+					lockMarkerErr,
+					lockFile.Close(),
+					"close lock marker",
+				)
 			case errors.Is(openErr, os.ErrNotExist):
 				lockBusy = false
 			case isPlatformLockViolation(openErr):
@@ -1163,7 +1143,7 @@ func (s *FileVersionStore) health(
 		checkErr = s.checkRawReportDirectoryIntegrityAt(project, projectHash, lockBusy)
 	}
 	if checkErr == nil {
-		checkErr = s.checkReportDirectoryIntegrityAt(project, projectHash, lockBusy)
+		checkErr = s.checkReportDirectoryIntegrityAt(project, lockBusy)
 	}
 	if checkErr == nil {
 		checkErr = s.checkVersionDirectoryIntegrityAt(project, projectHash, lockBusy)
@@ -1214,6 +1194,17 @@ func storeContextErr(ctx context.Context) error {
 
 func storeIO(detail string) error {
 	return fmt.Errorf("%w: %s", ErrIO, detail)
+}
+
+func mergeStoreCleanupError(operationErr, cleanupErr error, detail string) error {
+	if cleanupErr == nil {
+		return operationErr
+	}
+	cleanup := storeIO(detail)
+	if operationErr == nil {
+		return cleanup
+	}
+	return errors.Join(operationErr, cleanup)
 }
 
 func storeCorrupt(detail string) error {
@@ -1308,11 +1299,11 @@ func validateStoredTime(value time.Time) error {
 	return nil
 }
 
-func validateStoreText(value, label string, allowEmpty bool) error {
+func validateStoreText(value, label string) error {
 	if !utf8.ValidString(value) {
 		return storeCorrupt(label + " utf-8")
 	}
-	if !allowEmpty && value == "" {
+	if value == "" {
 		return storeCorrupt(label)
 	}
 	if len(value) > maxStoreIdentifierBytes {
@@ -1333,7 +1324,7 @@ func validateEvaluatorInfo(
 	if !storeEvaluatorIDRe.MatchString(id) {
 		return storeCorrupt("evaluator id")
 	}
-	if err := validateStoreText(version, "evaluator version", false); err != nil {
+	if err := validateStoreText(version, "evaluator version"); err != nil {
 		return err
 	}
 	if !isLowerHexSHA256(binarySHA256) {
@@ -1343,10 +1334,10 @@ func validateEvaluatorInfo(
 }
 
 func validateIsolationAttestationShape(a IsolationAttestation) error {
-	if err := validateStoreText(a.Provider, "isolation provider", false); err != nil {
+	if err := validateStoreText(a.Provider, "isolation provider"); err != nil {
 		return err
 	}
-	if err := validateStoreText(a.ProviderVersion, "isolation provider version", false); err != nil {
+	if err := validateStoreText(a.ProviderVersion, "isolation provider version"); err != nil {
 		return err
 	}
 	if !isLowerHexSHA256(a.EvidenceSHA256) {
@@ -1445,8 +1436,8 @@ func validateRunnerReportObject(r RunnerReport) error {
 		expectedRole = DatasetFinal
 	}
 	if r.Dataset.Role != expectedRole ||
-		validateStoreText(r.Dataset.ID, "dataset id", false) != nil ||
-		validateStoreText(r.Dataset.Version, "dataset version", false) != nil ||
+		validateStoreText(r.Dataset.ID, "dataset id") != nil ||
+		validateStoreText(r.Dataset.Version, "dataset version") != nil ||
 		!isLowerHexSHA256(r.Dataset.SHA256) ||
 		r.Dataset.CaseCount < 0 {
 		return storeCorrupt("runner report dataset")
@@ -1480,10 +1471,10 @@ func validateRunnerReportObject(r RunnerReport) error {
 		return storeCorrupt("runner report case count")
 	}
 	for i, caseReport := range r.Cases {
-		if err := validateStoreText(caseReport.CaseID, "case id", false); err != nil {
+		if err := validateStoreText(caseReport.CaseID, "case id"); err != nil {
 			return err
 		}
-		if err := validateStoreText(caseReport.TaskClass, "task class", false); err != nil {
+		if err := validateStoreText(caseReport.TaskClass, "task class"); err != nil {
 			return err
 		}
 		if i > 0 && r.Cases[i-1].CaseID >= caseReport.CaseID {
@@ -1568,7 +1559,7 @@ var gateReasonCodeOrder = []string{
 }
 
 func validateGateReasonCodes(decision string, codes []string) error {
-	if codes == nil || len(codes) == 0 {
+	if len(codes) == 0 {
 		return storeCorrupt("gate reason codes")
 	}
 	last := -1
@@ -1691,7 +1682,7 @@ func validateArtifactRefs(refs []ArtifactRef) error {
 		if ref.Kind != ArtifactPromptGuidance && ref.Kind != ArtifactSkill {
 			return storeCorrupt("version artifact kind")
 		}
-		if err := validateStoreText(ref.Name, "version artifact name", false); err != nil {
+		if err := validateStoreText(ref.Name, "version artifact name"); err != nil {
 			return err
 		}
 		if ref.Kind == ArtifactPromptGuidance && ref.Name != promptGuidanceName {
@@ -2209,33 +2200,44 @@ func (s *FileVersionStore) acquireProjectLock(projectHash string) (*projectLock,
 		return nil, err
 	}
 	tokenRaw := make([]byte, 16)
-	if _, err := rand.Read(tokenRaw); err != nil {
-		_ = project.close()
-		return nil, storeIO("generate lock token")
+	if _, err = rand.Read(tokenRaw); err != nil {
+		return nil, mergeStoreCleanupError(
+			storeIO("generate lock token"),
+			project.close(),
+			"close project directory",
+		)
 	}
 	token := []byte("evolution-lock-v1:" + hex.EncodeToString(tokenRaw))
 	authority, err := acquirePlatformProjectLock(project)
 	if err != nil {
-		_ = project.close()
-		return nil, err
+		return nil, mergeStoreCleanupError(err, project.close(), "close project directory")
 	}
 	file, err := s.openProjectLockFile(project)
 	if err != nil {
-		_ = releasePlatformProjectLock(authority, nil)
-		_ = project.close()
-		return nil, err
+		err = mergeStoreCleanupError(
+			err,
+			releasePlatformProjectLock(authority, nil),
+			"release platform project lock",
+		)
+		return nil, mergeStoreCleanupError(err, project.close(), "close project directory")
 	}
 	secured, err := securePlatformLockFile(file, s.hooks.afterPlatformLockHeld)
 	if err != nil {
-		_ = releasePlatformProjectLock(authority, nil)
-		_ = project.close()
-		return nil, err
+		err = mergeStoreCleanupError(
+			err,
+			releasePlatformProjectLock(authority, nil),
+			"release platform project lock",
+		)
+		return nil, mergeStoreCleanupError(err, project.close(), "close project directory")
 	}
 	info, err := initializeProjectLockMarker(project, secured, token)
 	if err != nil {
-		_ = releasePlatformProjectLock(authority, secured)
-		_ = project.close()
-		return nil, err
+		err = mergeStoreCleanupError(
+			err,
+			releasePlatformProjectLock(authority, secured),
+			"release platform project lock",
+		)
+		return nil, mergeStoreCleanupError(err, project.close(), "close project directory")
 	}
 	return &projectLock{
 		projectHash: projectHash,
@@ -2257,8 +2259,11 @@ func (s *FileVersionStore) openProjectLockFile(project *storeDir) (*os.File, err
 	if err == nil {
 		if hook := s.hooks.afterLockCreate; hook != nil {
 			if hookErr := hook(); hookErr != nil {
-				_ = file.Close()
-				return nil, storeIO("run after lock create hook")
+				return nil, mergeStoreCleanupError(
+					storeIO("run after lock create hook"),
+					file.Close(),
+					"close lock file",
+				)
 			}
 		}
 		return file, nil
@@ -2315,8 +2320,8 @@ func initializeProjectLockMarker(
 		return nil, storeBusy("lock held")
 	}
 	if held.Size() > 0 {
-		data, err := readProjectLockMarker(file, held.Size())
-		if err != nil {
+		data, readErr := readProjectLockMarker(file, held.Size())
+		if readErr != nil {
 			return nil, storeIO("read lock marker")
 		}
 		if string(data) != storeLockReleasedMarker {
@@ -2327,7 +2332,7 @@ func initializeProjectLockMarker(
 	// first creator was interrupted before writing its token, or another
 	// contender won the OS lock before that creator could secure it. Non-empty
 	// live, foreign, malformed, or oversized markers remain fail closed above.
-	if err := writeProjectLockMarker(file, token); err != nil {
+	if err = writeProjectLockMarker(file, token); err != nil {
 		return nil, storeIO("write lock token")
 	}
 	held, err = file.Stat()
@@ -2408,9 +2413,16 @@ func (s *FileVersionStore) verifyProjectLock(l *projectLock) error {
 		return err
 	}
 	currentProjectInfo, statErr := currentProject.root.Stat(".")
-	_ = currentProject.close()
+	closeErr := currentProject.close()
 	if statErr != nil {
-		return storeIO("stat project directory")
+		return mergeStoreCleanupError(
+			storeIO("stat project directory"),
+			closeErr,
+			"close project directory",
+		)
+	}
+	if closeErr != nil {
+		return storeIO("close project directory")
 	}
 	if !isSafeStoreDirectory(heldInfo) || !isSafeStoreDirectory(currentProjectInfo) ||
 		!os.SameFile(heldInfo, currentProjectInfo) {
@@ -2533,7 +2545,7 @@ func (s *FileVersionStore) readLimitedFileAt(
 	dir *storeDir,
 	name string,
 	maxBytes int,
-) ([]byte, error) {
+) (data []byte, err error) {
 	fullPath := filepath.Join(dir.path, name)
 	info, err := dir.root.Lstat(name)
 	if err != nil {
@@ -2549,7 +2561,7 @@ func (s *FileVersionStore) readLimitedFileAt(
 		return nil, storeCorrupt("stored file size")
 	}
 	if s.hooks.beforeRead != nil {
-		if err := s.hooks.beforeRead(fullPath); err != nil {
+		if err = s.hooks.beforeRead(fullPath); err != nil {
 			return nil, storeIO("read stored file")
 		}
 	}
@@ -2563,7 +2575,9 @@ func (s *FileVersionStore) readLimitedFileAt(
 		}
 		return nil, storeCorrupt("stored path changed during open")
 	}
-	defer file.Close()
+	defer func() {
+		err = mergeStoreCleanupError(err, file.Close(), "close stored file")
+	}()
 	opened, err := file.Stat()
 	if err != nil {
 		return nil, storeIO("stat opened stored file")
@@ -2585,17 +2599,14 @@ func (s *FileVersionStore) readLimitedFileAt(
 	if maxBytes > 0 {
 		reader = io.LimitReader(file, int64(maxBytes)+1)
 	}
-	data, err := io.ReadAll(reader)
-	if err != nil {
+	payload, readErr := io.ReadAll(reader)
+	if readErr != nil {
 		return nil, storeIO("read stored file")
 	}
-	if maxBytes > 0 && len(data) > maxBytes {
+	if maxBytes > 0 && len(payload) > maxBytes {
 		return nil, storeCorrupt("stored file size")
 	}
-	if err := file.Close(); err != nil {
-		return nil, storeIO("close stored file")
-	}
-	return data, nil
+	return payload, nil
 }
 
 func (s *FileVersionStore) readReplaceableFileAt(
@@ -2620,7 +2631,7 @@ func (s *FileVersionStore) readReplaceableFileAt(
 			return nil, storeCorrupt("stored file size")
 		}
 		if s.hooks.beforeRead != nil {
-			if err := s.hooks.beforeRead(fullPath); err != nil {
+			if err = s.hooks.beforeRead(fullPath); err != nil {
 				return nil, storeIO("read stored file")
 			}
 		}
@@ -2634,30 +2645,35 @@ func (s *FileVersionStore) readReplaceableFileAt(
 			}
 			return nil, storeCorrupt("stored path changed during open")
 		}
+		closeFile := func(operationErr error) error {
+			return mergeStoreCleanupError(
+				operationErr,
+				file.Close(),
+				"close stored file",
+			)
+		}
 		opened, err := file.Stat()
 		if err != nil {
-			_ = file.Close()
-			return nil, storeIO("stat opened stored file")
+			return nil, closeFile(storeIO("stat opened stored file"))
 		}
 		if !isSafeStoreFile(opened) ||
 			(maxBytes > 0 && opened.Size() > int64(maxBytes)) {
-			_ = file.Close()
-			return nil, storeCorrupt("opened stored file")
+			return nil, closeFile(storeCorrupt("opened stored file"))
 		}
 		after, err := dir.root.Lstat(name)
 		if err != nil {
-			_ = file.Close()
 			if errors.Is(err, os.ErrNotExist) {
-				return nil, storeCorrupt("stored file disappeared")
+				return nil, closeFile(storeCorrupt("stored file disappeared"))
 			}
-			return nil, storeIO("restat stored file")
+			return nil, closeFile(storeIO("restat stored file"))
 		}
 		if !isSafeStoreFile(after) {
-			_ = file.Close()
-			return nil, storeCorrupt("stored file identity changed")
+			return nil, closeFile(storeCorrupt("stored file identity changed"))
 		}
 		if !os.SameFile(opened, after) {
-			_ = file.Close()
+			if closeErr := file.Close(); closeErr != nil {
+				return nil, storeIO("close stored file")
+			}
 			continue
 		}
 		reader := io.Reader(file)
@@ -2666,12 +2682,10 @@ func (s *FileVersionStore) readReplaceableFileAt(
 		}
 		data, err := io.ReadAll(reader)
 		if err != nil {
-			_ = file.Close()
-			return nil, storeIO("read stored file")
+			return nil, closeFile(storeIO("read stored file"))
 		}
 		if maxBytes > 0 && len(data) > maxBytes {
-			_ = file.Close()
-			return nil, storeCorrupt("stored file size")
+			return nil, closeFile(storeCorrupt("stored file size"))
 		}
 		if err := file.Close(); err != nil {
 			return nil, storeIO("close stored file")
@@ -2715,7 +2729,7 @@ func (s *FileVersionStore) writeAtomicBytesAt(
 	data []byte,
 	replace bool,
 	lock *projectLock,
-) error {
+) (err error) {
 	if targetName == "" || targetName == "." || targetName == ".." ||
 		filepath.Base(targetName) != targetName {
 		return storeInvalidArgument("stored object filename")
@@ -2728,26 +2742,26 @@ func (s *FileVersionStore) writeAtomicBytesAt(
 	fileOpen := true
 	defer func() {
 		if fileOpen {
-			_ = file.Close()
+			err = mergeStoreCleanupError(err, file.Close(), "close temporary file")
 		}
 		if cleanupTemp {
-			_ = dir.root.Remove(tmpName)
+			err = mergeStoreCleanupError(err, dir.root.Remove(tmpName), "remove temporary file")
 		}
 	}()
-	if err := file.Chmod(0o600); err != nil {
+	if err = file.Chmod(0o600); err != nil {
 		return storeIO("set temporary file mode")
 	}
-	if err := s.writeAllTemp(file, data); err != nil {
+	if err = s.writeAllTemp(file, data); err != nil {
 		return err
 	}
-	if err := s.syncTempFile(file); err != nil {
+	if err = s.syncTempFile(file); err != nil {
 		return err
 	}
 	tmpInfo, err := file.Stat()
 	if err != nil {
 		return storeIO("stat temporary file")
 	}
-	if err := file.Close(); err != nil {
+	if err = file.Close(); err != nil {
 		fileOpen = false
 		return storeIO("close temporary file")
 	}
@@ -2759,14 +2773,14 @@ func (s *FileVersionStore) writeAtomicBytesAt(
 	tmpPath := filepath.Join(dir.path, tmpName)
 	targetPath := filepath.Join(dir.path, targetName)
 	if s.hooks.beforeReplace != nil {
-		if err := s.hooks.beforeReplace(tmpPath, targetPath); err != nil {
+		if err = s.hooks.beforeReplace(tmpPath, targetPath); err != nil {
 			return storeIO("pre-replace failure")
 		}
 	}
-	if err := s.verifyProjectLock(lock); err != nil {
+	if err = s.verifyProjectLock(lock); err != nil {
 		return err
 	}
-	if err := s.verifyWritableDirectory(lock, dir); err != nil {
+	if err = s.verifyWritableDirectory(lock, dir); err != nil {
 		return err
 	}
 	currentTemp, err := dir.root.Lstat(tmpName)
@@ -2777,31 +2791,41 @@ func (s *FileVersionStore) writeAtomicBytesAt(
 	// No pathname check follows this hook. Ownership comes from the held OS
 	// authority, so replacing .lock here cannot authorize a second writer.
 	if s.hooks.beforeCommit != nil {
-		if err := s.hooks.beforeCommit(tmpPath, targetPath, replace); err != nil {
+		if err = s.hooks.beforeCommit(tmpPath, targetPath, replace); err != nil {
 			return storeIO("pre-commit failure")
 		}
 	}
 
 	if replace {
-		if err := dir.root.Rename(tmpName, targetName); err != nil {
+		if err = dir.root.Rename(tmpName, targetName); err != nil {
 			return storeIO("replace active file")
 		}
 		cleanupTemp = false
 	} else {
-		if err := dir.root.Link(tmpName, targetName); err != nil {
+		if err = dir.root.Link(tmpName, targetName); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return storeIDConflict("stored object")
 			}
 			return storeIO("install immutable file")
 		}
+		if err = dir.root.Remove(tmpName); err != nil {
+			return storeIO("remove temporary file")
+		}
 		cleanupTemp = false
-		_ = dir.root.Remove(tmpName)
 	}
 	// The atomic install is already visible. Directory sync is a best-effort
 	// durability barrier; a failure here cannot roll the commit back and must
 	// not be reported as a pre-commit failure.
-	_ = s.syncStoredDirectoryAt(dir)
+	s.syncCommittedDirectoryBestEffort(dir)
 	return nil
+}
+
+func (s *FileVersionStore) syncCommittedDirectoryBestEffort(dir *storeDir) {
+	if syncErr := s.syncStoredDirectoryAt(dir); syncErr != nil {
+		// The atomic rename or link is already visible, so durability sync
+		// failures are intentionally not reported as commit failures.
+		return
+	}
 }
 
 func newStoreTempFile(dir *storeDir) (*os.File, string, error) {
@@ -2846,9 +2870,16 @@ func (s *FileVersionStore) verifyWritableDirectory(
 		return err
 	}
 	currentInfo, statErr := current.root.Stat(".")
-	_ = current.close()
+	closeErr := current.close()
 	if statErr != nil {
-		return storeIO("stat storage directory")
+		return mergeStoreCleanupError(
+			storeIO("stat storage directory"),
+			closeErr,
+			"close storage directory",
+		)
+	}
+	if closeErr != nil {
+		return storeIO("close storage directory")
 	}
 	if !isSafeStoreDirectory(heldInfo) || !isSafeStoreDirectory(currentInfo) ||
 		!os.SameFile(heldInfo, currentInfo) {
@@ -2961,15 +2992,17 @@ func (s *FileVersionStore) loadRawReportBySHAAt(
 	project *storeDir,
 	rawSHA256 string,
 	missingIsCorrupt bool,
-) (RunnerReport, error) {
-	if err := validateSHA256Value(rawSHA256); err != nil {
+) (report RunnerReport, err error) {
+	if err = validateSHA256Value(rawSHA256); err != nil {
 		return RunnerReport{}, err
 	}
 	rawDir, err := openChildStoreDir(project, storeRawReportsDirectoryName, false)
 	if err != nil {
 		return RunnerReport{}, mapMissingStoreObject(err, missingIsCorrupt, "raw report")
 	}
-	defer rawDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, rawDir.close(), "close raw reports directory")
+	}()
 	data, err := s.readLimitedFileAt(
 		rawDir,
 		rawSHA256+".json",
@@ -2978,7 +3011,7 @@ func (s *FileVersionStore) loadRawReportBySHAAt(
 	if err != nil {
 		return RunnerReport{}, mapMissingStoreObject(err, missingIsCorrupt, "raw report")
 	}
-	report, err := s.decodeRunnerReportFile(data)
+	report, err = s.decodeRunnerReportFile(data)
 	if err != nil {
 		return RunnerReport{}, err
 	}
@@ -3003,15 +3036,17 @@ func (s *FileVersionStore) decodeEvaluationReportFile(data []byte) (EvaluationRe
 func (s *FileVersionStore) loadEvaluationReportByIDAt(
 	project *storeDir,
 	reportID string,
-) (EvaluationReport, error) {
-	if err := validateReportID(reportID); err != nil {
+) (report EvaluationReport, err error) {
+	if err = validateReportID(reportID); err != nil {
 		return EvaluationReport{}, err
 	}
 	reportsDir, err := openChildStoreDir(project, storeReportsDirectoryName, false)
 	if err != nil {
 		return EvaluationReport{}, mapMissingStoreObject(err, false, "evaluation report")
 	}
-	defer reportsDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, reportsDir.close(), "close reports directory")
+	}()
 	data, err := s.readLimitedFileAt(
 		reportsDir,
 		reportID+".json",
@@ -3020,7 +3055,7 @@ func (s *FileVersionStore) loadEvaluationReportByIDAt(
 	if err != nil {
 		return EvaluationReport{}, mapMissingStoreObject(err, false, "evaluation report")
 	}
-	report, err := s.decodeEvaluationReportFile(data)
+	report, err = s.decodeEvaluationReportFile(data)
 	if err != nil {
 		return EvaluationReport{}, err
 	}
@@ -3054,20 +3089,22 @@ func (s *FileVersionStore) decodeVersionFile(data []byte) (Version, error) {
 func (s *FileVersionStore) loadVersionFileAt(
 	project *storeDir,
 	versionID string,
-) (Version, error) {
-	if err := validateVersionID(versionID); err != nil {
+) (version Version, err error) {
+	if err = validateVersionID(versionID); err != nil {
 		return Version{}, err
 	}
 	versionsDir, err := openChildStoreDir(project, storeVersionsDirectoryName, false)
 	if err != nil {
 		return Version{}, mapMissingStoreObject(err, false, "version")
 	}
-	defer versionsDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, versionsDir.close(), "close versions directory")
+	}()
 	data, err := s.readLimitedFileAt(versionsDir, versionID+".json", maxVersionJSONBytes)
 	if err != nil {
 		return Version{}, mapMissingStoreObject(err, false, "version")
 	}
-	version, err := s.decodeVersionFile(data)
+	version, err = s.decodeVersionFile(data)
 	if err != nil {
 		return Version{}, err
 	}
@@ -3080,15 +3117,17 @@ func (s *FileVersionStore) loadVersionFileAt(
 func (s *FileVersionStore) loadCandidateByIDAt(
 	project *storeDir,
 	candidateID string,
-) (Candidate, error) {
-	if err := validateCandidateID(candidateID); err != nil {
+) (candidate Candidate, err error) {
+	if err = validateCandidateID(candidateID); err != nil {
 		return Candidate{}, err
 	}
 	candidatesDir, err := openChildStoreDir(project, storeCandidatesDirectoryName, false)
 	if err != nil {
 		return Candidate{}, mapMissingStoreObject(err, false, "candidate")
 	}
-	defer candidatesDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, candidatesDir.close(), "close candidates directory")
+	}()
 	data, err := s.readLimitedFileAt(
 		candidatesDir,
 		candidateID+".json",
@@ -3097,7 +3136,7 @@ func (s *FileVersionStore) loadCandidateByIDAt(
 	if err != nil {
 		return Candidate{}, mapMissingStoreObject(err, false, "candidate")
 	}
-	candidate, err := DecodeFinalizedCandidate(data)
+	candidate, err = DecodeFinalizedCandidate(data)
 	if err != nil {
 		return Candidate{}, storeCorrupt("stored candidate")
 	}
@@ -3110,9 +3149,8 @@ func (s *FileVersionStore) loadCandidateByIDAt(
 
 func (s *FileVersionStore) listEvaluationReportsAt(
 	project *storeDir,
-	projectHash string,
 	ignoreTemp bool,
-) ([]EvaluationReport, error) {
+) (result []EvaluationReport, err error) {
 	_ = ignoreTemp
 	reportsDir, err := openChildStoreDir(project, storeReportsDirectoryName, false)
 	if errors.Is(err, os.ErrNotExist) {
@@ -3121,7 +3159,9 @@ func (s *FileVersionStore) listEvaluationReportsAt(
 	if err != nil {
 		return nil, err
 	}
-	defer reportsDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, reportsDir.close(), "close reports directory")
+	}()
 	names, err := listStoreDirectoryNames(reportsDir)
 	if err != nil {
 		return nil, err
@@ -3135,15 +3175,15 @@ func (s *FileVersionStore) listEvaluationReportsAt(
 			return nil, storeCorrupt("report filename")
 		}
 		reportID := strings.TrimSuffix(name, ".json")
-		if err := validateReportID(reportID); err != nil {
+		if err = validateReportID(reportID); err != nil {
 			return nil, storeCorrupt("report filename")
 		}
-		report, err := s.loadEvaluationReportByIDAt(project, reportID)
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
+		report, loadErr := s.loadEvaluationReportByIDAt(project, reportID)
+		if loadErr != nil {
+			if errors.Is(loadErr, ErrNotFound) {
 				return nil, storeCorrupt("missing report")
 			}
-			return nil, err
+			return nil, loadErr
 		}
 		reports = append(reports, report)
 	}
@@ -3212,8 +3252,8 @@ func (s *FileVersionStore) validateVersionGraphWithVisitedAt(
 	missingIsCorrupt bool,
 	ignoreTemps bool,
 	visited map[string]struct{},
-) (validatedVersionGraph, error) {
-	if err := validateVersionObject(version); err != nil {
+) (result validatedVersionGraph, err error) {
+	if err = validateVersionObject(version); err != nil {
 		return validatedVersionGraph{}, err
 	}
 	if version.ProjectIDHash != projectHash {
@@ -3246,7 +3286,9 @@ func (s *FileVersionStore) validateVersionGraphWithVisitedAt(
 	if err != nil {
 		return validatedVersionGraph{}, mapMissing(err)
 	}
-	defer artifactsDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, artifactsDir.close(), "close artifacts directory")
+	}()
 	for _, artifact := range candidate.Artifacts {
 		expectedRefs = append(expectedRefs, ArtifactRef{
 			Kind:   artifact.Kind,
@@ -3254,14 +3296,14 @@ func (s *FileVersionStore) validateVersionGraphWithVisitedAt(
 			SHA256: artifact.SHA256,
 			Size:   artifact.Size,
 		})
-		data, err := s.readLimitedFileAt(
+		data, readErr := s.readLimitedFileAt(
 			artifactsDir,
 			artifact.SHA256+".data",
 			storeMaxArtifactBytesForHealth,
 		)
-		if err != nil {
+		if readErr != nil {
 			return validatedVersionGraph{}, mapMissing(
-				mapMissingStoreObject(err, missingIsCorrupt, "artifact"),
+				mapMissingStoreObject(readErr, missingIsCorrupt, "artifact"),
 			)
 		}
 		if !bytes.Equal(data, []byte(artifact.Content)) ||
@@ -3288,16 +3330,16 @@ func (s *FileVersionStore) validateVersionGraphWithVisitedAt(
 		promotion.Raw.ProjectIDHash != projectHash {
 		return validatedVersionGraph{}, storeCorrupt("promotion report reference")
 	}
-	if err := validatePromotedReport(promotion); err != nil {
+	if err = validatePromotedReport(promotion); err != nil {
 		return validatedVersionGraph{}, err
 	}
 
 	if version.ParentVersionID != storeBaseParentVersionID {
-		parent, err := s.loadVersionFileAt(project, version.ParentVersionID)
-		if err != nil {
-			return validatedVersionGraph{}, mapMissing(err)
+		parent, loadErr := s.loadVersionFileAt(project, version.ParentVersionID)
+		if loadErr != nil {
+			return validatedVersionGraph{}, mapMissing(loadErr)
 		}
-		if _, err := s.validateVersionGraphWithVisitedAt(
+		if _, validateErr := s.validateVersionGraphWithVisitedAt(
 			project,
 			projectHash,
 			parent,
@@ -3305,18 +3347,18 @@ func (s *FileVersionStore) validateVersionGraphWithVisitedAt(
 			missingIsCorrupt,
 			ignoreTemps,
 			visited,
-		); err != nil {
-			return validatedVersionGraph{}, err
+		); validateErr != nil {
+			return validatedVersionGraph{}, validateErr
 		}
 	}
 
-	graph := validatedVersionGraph{
+	result = validatedVersionGraph{
 		version:   version,
 		candidate: candidate,
 		promotion: promotion,
 	}
 	if !requireFinal {
-		return graph, nil
+		return result, nil
 	}
 	final, err := s.findUniqueMatchingFinalReportAt(
 		project,
@@ -3328,8 +3370,8 @@ func (s *FileVersionStore) validateVersionGraphWithVisitedAt(
 	if err != nil {
 		return validatedVersionGraph{}, err
 	}
-	graph.final = final
-	graph.dependencies = ActiveDependencies{
+	result.final = final
+	result.dependencies = ActiveDependencies{
 		Base:                  candidate.CandidateFingerprint.Base,
 		DevDatasetSHA256:      candidate.CandidateFingerprint.DevDatasetSHA256,
 		PromoDatasetSHA256:    promotion.Raw.Dataset.SHA256,
@@ -3338,10 +3380,10 @@ func (s *FileVersionStore) validateVersionGraphWithVisitedAt(
 		PromotionReportSHA256: promotion.ContentSHA256,
 		FinalReportSHA256:     final.ContentSHA256,
 	}
-	if err := validateActiveDependencies(graph.dependencies); err != nil {
+	if err = validateActiveDependencies(result.dependencies); err != nil {
 		return validatedVersionGraph{}, err
 	}
-	return graph, nil
+	return result, nil
 }
 
 func (s *FileVersionStore) findUniqueMatchingFinalReportAt(
@@ -3351,7 +3393,7 @@ func (s *FileVersionStore) findUniqueMatchingFinalReportAt(
 	candidate Candidate,
 	ignoreTemps bool,
 ) (EvaluationReport, error) {
-	reports, err := s.listEvaluationReportsAt(project, projectHash, ignoreTemps)
+	reports, err := s.listEvaluationReportsAt(project, ignoreTemps)
 	if err != nil {
 		return EvaluationReport{}, err
 	}
@@ -3444,7 +3486,7 @@ func (s *FileVersionStore) checkCandidateDirectoryIntegrityAt(
 	project *storeDir,
 	projectHash string,
 	ignoreTemp bool,
-) error {
+) (err error) {
 	_ = ignoreTemp
 	dir, err := openChildStoreDir(project, storeCandidatesDirectoryName, false)
 	if errors.Is(err, os.ErrNotExist) {
@@ -3453,7 +3495,9 @@ func (s *FileVersionStore) checkCandidateDirectoryIntegrityAt(
 	if err != nil {
 		return err
 	}
-	defer dir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, dir.close(), "close candidates directory")
+	}()
 	names, err := listStoreDirectoryNames(dir)
 	if err != nil {
 		return err
@@ -3466,7 +3510,7 @@ func (s *FileVersionStore) checkCandidateDirectoryIntegrityAt(
 			return storeCorrupt("candidate filename")
 		}
 		id := strings.TrimSuffix(name, ".json")
-		if _, err := s.loadCandidateByIDAt(project, id); err != nil {
+		if _, err = s.loadCandidateByIDAt(project, id); err != nil {
 			if errors.Is(err, ErrIO) {
 				return err
 			}
@@ -3481,7 +3525,7 @@ func (s *FileVersionStore) checkRawReportDirectoryIntegrityAt(
 	project *storeDir,
 	projectHash string,
 	ignoreTemp bool,
-) error {
+) (err error) {
 	_ = ignoreTemp
 	dir, err := openChildStoreDir(project, storeRawReportsDirectoryName, false)
 	if errors.Is(err, os.ErrNotExist) {
@@ -3490,7 +3534,9 @@ func (s *FileVersionStore) checkRawReportDirectoryIntegrityAt(
 	if err != nil {
 		return err
 	}
-	defer dir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, dir.close(), "close raw reports directory")
+	}()
 	names, err := listStoreDirectoryNames(dir)
 	if err != nil {
 		return err
@@ -3503,7 +3549,7 @@ func (s *FileVersionStore) checkRawReportDirectoryIntegrityAt(
 			return storeCorrupt("raw report filename")
 		}
 		rawSHA := strings.TrimSuffix(name, ".json")
-		if _, err := s.loadRawReportBySHAAt(project, rawSHA, true); err != nil {
+		if _, err = s.loadRawReportBySHAAt(project, rawSHA, true); err != nil {
 			if errors.Is(err, ErrIO) {
 				return err
 			}
@@ -3516,10 +3562,9 @@ func (s *FileVersionStore) checkRawReportDirectoryIntegrityAt(
 
 func (s *FileVersionStore) checkReportDirectoryIntegrityAt(
 	project *storeDir,
-	projectHash string,
 	ignoreTemp bool,
-) error {
-	if _, err := s.listEvaluationReportsAt(project, projectHash, ignoreTemp); err != nil {
+) (err error) {
+	if _, err = s.listEvaluationReportsAt(project, ignoreTemp); err != nil {
 		return err
 	}
 	return nil
@@ -3529,7 +3574,7 @@ func (s *FileVersionStore) checkVersionDirectoryIntegrityAt(
 	project *storeDir,
 	projectHash string,
 	ignoreTemp bool,
-) error {
+) (err error) {
 	dir, err := openChildStoreDir(project, storeVersionsDirectoryName, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -3537,7 +3582,9 @@ func (s *FileVersionStore) checkVersionDirectoryIntegrityAt(
 	if err != nil {
 		return err
 	}
-	defer dir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, dir.close(), "close versions directory")
+	}()
 	names, err := listStoreDirectoryNames(dir)
 	if err != nil {
 		return err
@@ -3550,23 +3597,23 @@ func (s *FileVersionStore) checkVersionDirectoryIntegrityAt(
 			return storeCorrupt("version filename")
 		}
 		versionID := strings.TrimSuffix(name, ".json")
-		version, err := s.loadVersionFileAt(project, versionID)
-		if err != nil {
-			if errors.Is(err, ErrIO) {
-				return err
+		version, loadErr := s.loadVersionFileAt(project, versionID)
+		if loadErr != nil {
+			if errors.Is(loadErr, ErrIO) {
+				return loadErr
 			}
 			return storeCorrupt("version integrity")
 		}
-		if _, err := s.validateVersionGraphAt(
+		if _, validateErr := s.validateVersionGraphAt(
 			project,
 			projectHash,
 			version,
 			false,
 			true,
 			ignoreTemp,
-		); err != nil {
-			if errors.Is(err, ErrIO) {
-				return err
+		); validateErr != nil {
+			if errors.Is(validateErr, ErrIO) {
+				return validateErr
 			}
 			return storeCorrupt("version dependency integrity")
 		}
@@ -3578,7 +3625,7 @@ func (s *FileVersionStore) checkArtifactDirectoryIntegrityAt(
 	project *storeDir,
 	projectHash string,
 	ignoreTemp bool,
-) error {
+) (err error) {
 	_ = ignoreTemp
 	dir, err := openChildStoreDir(project, storeArtifactsDirectoryName, false)
 	if errors.Is(err, os.ErrNotExist) {
@@ -3587,7 +3634,9 @@ func (s *FileVersionStore) checkArtifactDirectoryIntegrityAt(
 	if err != nil {
 		return err
 	}
-	defer dir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, dir.close(), "close artifacts directory")
+	}()
 	names, err := listStoreDirectoryNames(dir)
 	if err != nil {
 		return err
@@ -3603,10 +3652,10 @@ func (s *FileVersionStore) checkArtifactDirectoryIntegrityAt(
 		if !isLowerHexSHA256(sha) {
 			return storeCorrupt("artifact filename")
 		}
-		data, err := s.readLimitedFileAt(dir, name, storeMaxArtifactBytesForHealth)
-		if err != nil {
-			if errors.Is(err, ErrIO) {
-				return err
+		data, readErr := s.readLimitedFileAt(dir, name, storeMaxArtifactBytesForHealth)
+		if readErr != nil {
+			if errors.Is(readErr, ErrIO) {
+				return readErr
 			}
 			return storeCorrupt("artifact integrity")
 		}

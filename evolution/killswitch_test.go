@@ -222,7 +222,9 @@ func TestFileKillSwitch_ReadAndResolutionAnomaliesFailClosed(t *testing.T) {
 			t.Skipf("cannot make data root unreadable: %v", err)
 		}
 		defer func() {
-			_ = os.Chmod(root, 0o700)
+			if err := os.Chmod(root, 0o700); err != nil {
+				t.Errorf("restore data root permissions: %v", err)
+			}
 		}()
 
 		probeErr := func() error {

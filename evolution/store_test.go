@@ -566,29 +566,28 @@ func storeTestSaveGraph(
 	t *testing.T,
 	ctx context.Context,
 	store *FileVersionStore,
-	projectHash string,
 	graph storeTestVersionGraph,
 	saveFinal bool,
 ) {
 	t.Helper()
-	if err := store.SaveCandidate(ctx, projectHash, graph.candidate); err != nil {
+	if err := store.SaveCandidate(ctx, storeTestProjectHash, graph.candidate); err != nil {
 		t.Fatalf("SaveCandidate: %v", err)
 	}
-	if err := store.SaveRawReport(ctx, projectHash, graph.promotionRaw); err != nil {
+	if err := store.SaveRawReport(ctx, storeTestProjectHash, graph.promotionRaw); err != nil {
 		t.Fatalf("SaveRawReport(promotion): %v", err)
 	}
-	if err := store.SaveReport(ctx, projectHash, graph.promotionReport); err != nil {
+	if err := store.SaveReport(ctx, storeTestProjectHash, graph.promotionReport); err != nil {
 		t.Fatalf("SaveReport(promotion): %v", err)
 	}
 	if saveFinal {
-		if err := store.SaveRawReport(ctx, projectHash, graph.finalRaw); err != nil {
+		if err := store.SaveRawReport(ctx, storeTestProjectHash, graph.finalRaw); err != nil {
 			t.Fatalf("SaveRawReport(final): %v", err)
 		}
-		if err := store.SaveReport(ctx, projectHash, graph.finalReport); err != nil {
+		if err := store.SaveReport(ctx, storeTestProjectHash, graph.finalReport); err != nil {
 			t.Fatalf("SaveReport(final): %v", err)
 		}
 	}
-	if err := store.SaveVersion(ctx, projectHash, graph.version); err != nil {
+	if err := store.SaveVersion(ctx, storeTestProjectHash, graph.version); err != nil {
 		t.Fatalf("SaveVersion: %v", err)
 	}
 }
@@ -620,7 +619,7 @@ func storeTestPublishPair(t *testing.T) storeTestPair {
 		t,
 		storeTestSharedDependencyOptions(storeTestProjectHash, "base", "v1", storeTestBaseTime),
 	)
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, first, true)
+	storeTestSaveGraph(t, ctx, store, first, true)
 	active1, err := store.Publish(ctx, storeTestProjectHash, "base", first.version.ID)
 	if err != nil {
 		t.Fatalf("Publish(first): %v", err)
@@ -634,7 +633,7 @@ func storeTestPublishPair(t *testing.T) storeTestPair {
 			storeTestBaseTime.Add(time.Hour),
 		),
 	)
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, second, true)
+	storeTestSaveGraph(t, ctx, store, second, true)
 	active2, err := store.Publish(ctx, storeTestProjectHash, first.version.ID, second.version.ID)
 	if err != nil {
 		t.Fatalf("Publish(second): %v", err)
@@ -658,7 +657,7 @@ func storeTestPrepareSecondVersion(t *testing.T) (string, *FileVersionStore, sto
 		t,
 		storeTestSharedDependencyOptions(storeTestProjectHash, "base", "v1", storeTestBaseTime),
 	)
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, first, true)
+	storeTestSaveGraph(t, ctx, store, first, true)
 	active, err := store.Publish(ctx, storeTestProjectHash, "base", first.version.ID)
 	if err != nil {
 		t.Fatalf("Publish(first): %v", err)
@@ -672,7 +671,7 @@ func storeTestPrepareSecondVersion(t *testing.T) (string, *FileVersionStore, sto
 			storeTestBaseTime.Add(time.Hour),
 		),
 	)
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, second, true)
+	storeTestSaveGraph(t, ctx, store, second, true)
 	return root, store, first, second, active
 }
 
@@ -877,16 +876,6 @@ func storeTestSaveCandidateFile(t *testing.T, projectDir string, candidate Candi
 	storeTestWriteFile(t, path, storeTestJSONBytes(t, candidate))
 }
 
-func storeTestCopyReport(t *testing.T, projectDir string, report EvaluationReport) string {
-	t.Helper()
-	path := filepath.Join(projectDir, "reports", report.ID+".json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatalf("mkdir reports: %v", err)
-	}
-	storeTestWriteFile(t, path, storeTestJSONBytes(t, report))
-	return path
-}
-
 func storeTestProjectFiles(t *testing.T, dir string) []string {
 	t.Helper()
 	var files []string
@@ -956,7 +945,7 @@ func storeTestPublishFirst(
 		t,
 		storeTestSharedDependencyOptions(storeTestProjectHash, "base", "v1", storeTestBaseTime),
 	)
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, graph, true)
+	storeTestSaveGraph(t, ctx, store, graph, true)
 	active, err := store.Publish(ctx, storeTestProjectHash, "base", graph.version.ID)
 	if err != nil {
 		t.Fatalf("Publish(first): %v", err)
@@ -1315,12 +1304,20 @@ func TestVersionStore_SyncAnchoredDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("openDataRoot: %v", err)
 	}
-	defer dir.close()
+	t.Cleanup(func() {
+		if closeErr := dir.close(); closeErr != nil {
+			t.Errorf("close data root: %v", closeErr)
+		}
+	})
 	file, err := dir.root.Open(".")
 	if err != nil {
 		t.Fatalf("open anchored directory: %v", err)
 	}
-	defer file.Close()
+	t.Cleanup(func() {
+		if closeErr := file.Close(); closeErr != nil {
+			t.Errorf("close anchored directory: %v", closeErr)
+		}
+	})
 	if err := syncDirectoryFile(file); err != nil {
 		t.Fatalf("sync anchored directory: %v", err)
 	}
@@ -1516,7 +1513,7 @@ func TestVersionStore_SaveCandidateRejectsStoredIdentityMismatch(t *testing.T) {
 		t,
 		storeTestSharedDependencyOptions(storeTestProjectHash, "base", "identity-v1", storeTestBaseTime),
 	)
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, graph, false)
+	storeTestSaveGraph(t, ctx, store, graph, false)
 
 	other := storeTestCandidate(
 		t,
@@ -1570,7 +1567,7 @@ func TestVersionStore_RollbackMovesPointerOnly(t *testing.T) {
 			beforeObjects, afterObjects)
 	}
 	secondVersionPath := filepath.Join(projectDir, "versions", second.version.ID+".json")
-	if _, err := os.Stat(secondVersionPath); err != nil {
+	if _, err = os.Stat(secondVersionPath); err != nil {
 		t.Fatalf("rollback removed previous active version: %v", err)
 	}
 	storeTestRequireNoTempFiles(t, projectDir)
@@ -1602,7 +1599,7 @@ func TestVersionStore_RollbackRestoresTargetParent(t *testing.T) {
 			storeTestBaseTime.Add(2*time.Hour),
 		),
 	)
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, third, true)
+	storeTestSaveGraph(t, ctx, store, third, true)
 	active3, err := store.Publish(ctx, storeTestProjectHash, active2.ActiveVersionID, third.version.ID)
 	if err != nil {
 		t.Fatalf("Publish(third): %v", err)
@@ -1862,7 +1859,7 @@ func TestVersionStore_RejectsIDConflict(t *testing.T) {
 		t,
 		storeTestSharedDependencyOptions(storeTestProjectHash, "base", "conflict", storeTestBaseTime),
 	)
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, graph, true)
+	storeTestSaveGraph(t, ctx, store, graph, true)
 
 	candidatePath := filepath.Join(projectDir, "candidates", graph.candidate.ID+".json")
 	candidateBefore := storeTestReadFile(t, candidatePath)
@@ -2091,7 +2088,7 @@ func TestVersionStore_LockContentionAndCleanup(t *testing.T) {
 		t,
 		storeTestSharedDependencyOptions(storeTestProjectHash, "base", "lock-v1", storeTestBaseTime),
 	)
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, first, true)
+	storeTestSaveGraph(t, ctx, store, first, true)
 	active, err := store.Publish(ctx, storeTestProjectHash, "base", first.version.ID)
 	if err != nil {
 		t.Fatalf("Publish(first): %v", err)
@@ -2118,11 +2115,19 @@ func TestVersionStore_LockContentionAndCleanup(t *testing.T) {
 	if !reflect.DeepEqual(loadedActive, active) {
 		t.Fatalf("Active changed while lock held")
 	}
-	if _, err := store.LoadRawReport(ctx, storeTestProjectHash, first.promotionRaw.ContentSHA256); err != nil {
-		t.Fatalf("LoadRawReport with lock held: %v", err)
+	if _, loadErr := store.LoadRawReport(
+		ctx,
+		storeTestProjectHash,
+		first.promotionRaw.ContentSHA256,
+	); loadErr != nil {
+		t.Fatalf("LoadRawReport with lock held: %v", loadErr)
 	}
-	if reports, err := store.FindReports(ctx, storeTestProjectHash, ReportFilter{Kind: ReportPromotion}); err != nil {
-		t.Fatalf("FindReports with lock held: %v", err)
+	if reports, findErr := store.FindReports(
+		ctx,
+		storeTestProjectHash,
+		ReportFilter{Kind: ReportPromotion},
+	); findErr != nil {
+		t.Fatalf("FindReports with lock held: %v", findErr)
 	} else if len(reports) != 1 {
 		t.Fatalf("FindReports with lock held returned %d reports, want 1", len(reports))
 	}
@@ -2131,7 +2136,7 @@ func TestVersionStore_LockContentionAndCleanup(t *testing.T) {
 		t.Fatalf("Health with lock held = (lockBusy=%v, corrupt=%v), want (true, false)", lockBusy, corrupt)
 	}
 
-	if err := os.Remove(lockPath); err != nil {
+	if err = os.Remove(lockPath); err != nil {
 		t.Fatalf("remove test lock: %v", err)
 	}
 	err = store.SaveCandidate(ctx, storeTestProjectHash, first.candidate)
@@ -2528,17 +2533,17 @@ func TestVersionStore_LockOwnershipSurvivesDeleteReplaceRace(t *testing.T) {
 		}
 		storeTestRequireNoTempFilesOnly(t, projectDir)
 
-		if err := os.Remove(lockPath); err != nil {
+		if err = os.Remove(lockPath); err != nil {
 			t.Fatalf("remove replacement lock: %v", err)
 		}
-		published, err := store.Publish(
+		published, publishErr := store.Publish(
 			ctx,
 			storeTestProjectHash,
 			active1.ActiveVersionID,
 			second.version.ID,
 		)
-		if err != nil {
-			t.Fatalf("Publish after releasing replacement lock: %v", err)
+		if publishErr != nil {
+			t.Fatalf("Publish after releasing replacement lock: %v", publishErr)
 		}
 		if published.ActiveVersionID != second.version.ID {
 			t.Fatalf("published active = %q, want %q", published.ActiveVersionID, second.version.ID)
@@ -3353,7 +3358,7 @@ func TestVersionStore_ReferencedObjectsFailClosed(t *testing.T) {
 			"artifacts",
 			graph.candidate.Artifacts[0].SHA256+".data",
 		)
-		if err := os.MkdirAll(filepath.Dir(artifactPath), 0o700); err != nil {
+		if err = os.MkdirAll(filepath.Dir(artifactPath), 0o700); err != nil {
 			t.Fatalf("mkdir artifacts: %v", err)
 		}
 		storeTestWriteFile(t, artifactPath, []byte(graph.candidate.Artifacts[0].Content))
@@ -3405,7 +3410,7 @@ func TestVersionStore_PublishRequiresUniqueMatchingFinalReport(t *testing.T) {
 						storeTestBaseTime.Add(time.Hour),
 					),
 				)
-				storeTestSaveGraph(t, ctx, store, storeTestProjectHash, second, false)
+				storeTestSaveGraph(t, ctx, store, second, false)
 				return second
 			},
 			wantError: ErrGateNotPromoted,
@@ -3428,7 +3433,7 @@ func TestVersionStore_PublishRequiresUniqueMatchingFinalReport(t *testing.T) {
 						finalDecision:        "reject",
 					},
 				)
-				storeTestSaveGraph(t, ctx, store, storeTestProjectHash, second, true)
+				storeTestSaveGraph(t, ctx, store, second, true)
 				return second
 			},
 			wantError: ErrGateNotPromoted,
@@ -3451,7 +3456,7 @@ func TestVersionStore_PublishRequiresUniqueMatchingFinalReport(t *testing.T) {
 						finalParentOverride:  "base",
 					},
 				)
-				storeTestSaveGraph(t, ctx, store, storeTestProjectHash, second, true)
+				storeTestSaveGraph(t, ctx, store, second, true)
 				return second
 			},
 			wantError: ErrGateNotPromoted,
@@ -3469,7 +3474,7 @@ func TestVersionStore_PublishRequiresUniqueMatchingFinalReport(t *testing.T) {
 						storeTestBaseTime.Add(time.Hour),
 					),
 				)
-				storeTestSaveGraph(t, ctx, store, storeTestProjectHash, second, true)
+				storeTestSaveGraph(t, ctx, store, second, true)
 				altRaw := storeTestRunnerReport(
 					t,
 					second.candidate,
@@ -3508,7 +3513,7 @@ func TestVersionStore_PublishRequiresUniqueMatchingFinalReport(t *testing.T) {
 				t,
 				storeTestSharedDependencyOptions(storeTestProjectHash, "base", "final-base", storeTestBaseTime),
 			)
-			storeTestSaveGraph(t, ctx, store, storeTestProjectHash, first, true)
+			storeTestSaveGraph(t, ctx, store, first, true)
 			active1, err := store.Publish(ctx, storeTestProjectHash, "base", first.version.ID)
 			if err != nil {
 				t.Fatalf("Publish(first): %v", err)
@@ -3534,7 +3539,7 @@ func TestVersionStore_PublishRejectsChangedFrozenDependencies(t *testing.T) {
 		t,
 		storeTestSharedDependencyOptions(storeTestProjectHash, "base", "frozen-v1", storeTestBaseTime),
 	)
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, first, true)
+	storeTestSaveGraph(t, ctx, store, first, true)
 	active1, err := store.Publish(ctx, storeTestProjectHash, "base", first.version.ID)
 	if err != nil {
 		t.Fatalf("Publish(first): %v", err)
@@ -3553,7 +3558,7 @@ func TestVersionStore_PublishRejectsChangedFrozenDependencies(t *testing.T) {
 			createdAt:            storeTestBaseTime.Add(time.Hour),
 		},
 	)
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, second, true)
+	storeTestSaveGraph(t, ctx, store, second, true)
 	projectDir := storeTestProjectDir(root, storeTestProjectHash)
 	activePath := filepath.Join(projectDir, "active.json")
 	activeBefore := storeTestReadFile(t, activePath)
@@ -3825,7 +3830,7 @@ func TestVersionStore_StrictJSONRejectsMalformedStoredObjects(t *testing.T) {
 				root := t.TempDir()
 				store := NewFileVersionStore(root)
 				projectDir := storeTestProjectDir(root, storeTestProjectHash)
-				storeTestSaveGraph(t, ctx, store, storeTestProjectHash, graph, true)
+				storeTestSaveGraph(t, ctx, store, graph, true)
 				storeTestWriteJSONAtProjectPath(
 					t,
 					projectDir,
@@ -3845,7 +3850,7 @@ func TestVersionStore_StrictJSONRejectsMalformedStoredObjects(t *testing.T) {
 				root := t.TempDir()
 				store := NewFileVersionStore(root)
 				projectDir := storeTestProjectDir(root, storeTestProjectHash)
-				storeTestSaveGraph(t, ctx, store, storeTestProjectHash, graph, true)
+				storeTestSaveGraph(t, ctx, store, graph, true)
 				storeTestWriteJSONAtProjectPath(t, projectDir, "active.json", data)
 				_, err := store.Active(ctx, storeTestProjectHash)
 				requireErrorIs(t, err, ErrCorruptStore)
@@ -3932,7 +3937,7 @@ func TestVersionStore_SaveObjectsLayoutExactBytesAndModes(t *testing.T) {
 	_, err := store.Active(ctx, storeTestProjectHash)
 	requireErrorIs(t, err, ErrNotFound)
 
-	storeTestSaveGraph(t, ctx, store, storeTestProjectHash, graph, true)
+	storeTestSaveGraph(t, ctx, store, graph, true)
 	artifactPath := filepath.Join(
 		projectDir,
 		"artifacts",
@@ -4243,7 +4248,8 @@ func TestVersionStore_RejectsFileReplacementBetweenStatAndRead(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if err := os.Remove(path); err != nil {
+		replacementPath := path + ".replaced"
+		if err := os.Rename(path, replacementPath); err != nil {
 			return err
 		}
 		if err := os.WriteFile(path, data, 0o600); err != nil {
@@ -4271,7 +4277,16 @@ func storeTestCreateDirectoryLink(t *testing.T, target, link string) {
 		}
 		return
 	}
-	command := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, target)
+	command := exec.CommandContext(
+		context.Background(),
+		"cmd.exe",
+		"/d",
+		"/c",
+		"mklink",
+		"/J",
+		link,
+		target,
+	)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("create directory junction %q -> %q: %v (%s)", link, target, err, output)
 	}

@@ -88,11 +88,13 @@ func evoConfigTestCaptureStderr(t *testing.T, fn func()) string {
 	os.Stderr = file
 	defer func() {
 		os.Stderr = oldStderr
-		_ = file.Close()
+		if closeErr := file.Close(); closeErr != nil {
+			t.Errorf("close stderr capture: %v", closeErr)
+		}
 	}()
 
 	fn()
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		t.Fatalf("seek stderr capture: %v", err)
 	}
 	data, err := io.ReadAll(file)
@@ -1261,7 +1263,7 @@ func evolveCLITestSeedPublishedVersion(
 		evolution.ReportPromotion,
 		"",
 	)
-	if _, err := service.ImportReport(ctx, promotion); err != nil {
+	if _, err = service.ImportReport(ctx, promotion); err != nil {
 		t.Fatalf("seed ImportReport(%q): %v", variant, err)
 	}
 	gate, err := service.GateRawReport(ctx, promotion.ContentSHA256)
@@ -1278,7 +1280,7 @@ func evolveCLITestSeedPublishedVersion(
 		evolution.ReportFinal,
 		gate.VersionID,
 	)
-	if _, err := service.ConfirmFinal(ctx, final, gate.VersionID); err != nil {
+	if _, err = service.ConfirmFinal(ctx, final, gate.VersionID); err != nil {
 		t.Fatalf("seed ConfirmFinal(%q): %v", variant, err)
 	}
 	manifest, err := service.Publish(
@@ -1463,19 +1465,18 @@ func evolveCLITestRunEvolve(
 	args ...string,
 ) evoTestRunResult {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
 	exit := runEvolveCLI(
 		args,
 		strings.NewReader(stdin),
 		&stdout,
-		&stderr,
 		deps,
 	)
 	return evolveCLITestDecodeResult(
 		t,
 		exit,
 		stdout.String(),
-		stderr.String(),
+		"",
 	)
 }
 
@@ -1570,12 +1571,12 @@ func evolveCLITestBool(
 	return value
 }
 
-func evolveCLITestInt64(
+func evolveCLITestGeneration(
 	t *testing.T,
 	values map[string]any,
-	key string,
 ) int64 {
 	t.Helper()
+	const key = "generation"
 	number, ok := values[key].(json.Number)
 	if !ok {
 		t.Fatalf("%s = %#v, want JSON number", key, values[key])
@@ -1613,7 +1614,7 @@ func evolveCLITestPrepareVersionViaCLI(
 	fixture *evolveCLITestFixture,
 	proposer evolution.Proposer,
 	variant string,
-) (string, string) {
+) string {
 	t.Helper()
 	deps := fixture.evolveDeps(proposer)
 	configDir := fixture.env.configDir
@@ -1745,7 +1746,7 @@ func evolveCLITestPrepareVersionViaCLI(
 	if got := evolveCLITestString(t, confirmData, "decision"); got != "promote" {
 		t.Fatalf("%s final decision = %q, want promote", variant, got)
 	}
-	return versionID, candidateID
+	return versionID
 }
 
 func TestEvolveCLI_StableJSONAndExitCodes(t *testing.T) {
@@ -1916,7 +1917,7 @@ func TestEvolveCLI_PublishRequiresExplicitApproval(t *testing.T) {
 		promptVersion: "prompt-v1",
 		variant:       "approval-candidate",
 	}
-	publishableID, _ := evolveCLITestPrepareVersionViaCLI(
+	publishableID := evolveCLITestPrepareVersionViaCLI(
 		t,
 		fixture,
 		proposer,
@@ -1936,9 +1937,9 @@ func TestEvolveCLI_PublishRequiresExplicitApproval(t *testing.T) {
 
 	assertActiveUnchanged := func(t *testing.T, want evolution.ActiveManifest) {
 		t.Helper()
-		got, err := store.Active(context.Background(), projectHash)
-		if err != nil {
-			t.Fatalf("read active: %v", err)
+		got, activeErr := store.Active(context.Background(), projectHash)
+		if activeErr != nil {
+			t.Fatalf("read active: %v", activeErr)
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("active state changed:\ngot  %#v\nwant %#v", got, want)
@@ -2002,7 +2003,7 @@ func TestEvolveCLI_PublishRequiresExplicitApproval(t *testing.T) {
 		"--config-dir", fixture.env.configDir,
 	)
 	publishedData := evoTestAssertSuccess(t, published, "evolve.publish", 0)
-	if got := evolveCLITestInt64(t, publishedData, "generation"); got != 2 {
+	if got := evolveCLITestGeneration(t, publishedData); got != 2 {
 		t.Fatalf("publish generation = %d, want 2", got)
 	}
 	if got := evolveCLITestString(t, publishedData, "active_version_id"); got != publishableID {
@@ -2093,7 +2094,7 @@ func TestEvolveCLI_PublishRequiresExplicitApproval(t *testing.T) {
 		"--config-dir", fixture.env.configDir,
 	)
 	rollbackData := evoTestAssertSuccess(t, rolledBack, "evolve.rollback", 0)
-	if got := evolveCLITestInt64(t, rollbackData, "generation"); got != 3 {
+	if got := evolveCLITestGeneration(t, rollbackData); got != 3 {
 		t.Fatalf("rollback generation = %d, want 3", got)
 	}
 	if got := evolveCLITestString(t, rollbackData, "active_version_id"); got != baselineID {
@@ -2427,8 +2428,8 @@ func TestEvolveCLI_RoundTripCandidateReportPublishRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal candidate: %v", err)
 	}
-	if _, err := evolution.DecodeFinalizedCandidate(candidateBytes); err != nil {
-		t.Fatalf("candidate is not strict finalized JSON: %v", err)
+	if _, decodeErr := evolution.DecodeFinalizedCandidate(candidateBytes); decodeErr != nil {
+		t.Fatalf("candidate is not strict finalized JSON: %v", decodeErr)
 	}
 	candidatePath := evoTestFile(
 		t,
@@ -2619,7 +2620,7 @@ func TestEvolveCLI_RoundTripCandidateReportPublishRollback(t *testing.T) {
 		"active_version_id",
 		"previous_good_version_id",
 	)
-	if evolveCLITestInt64(t, publishData, "generation") != 3 ||
+	if evolveCLITestGeneration(t, publishData) != 3 ||
 		evolveCLITestString(t, publishData, "active_version_id") != versionID ||
 		evolveCLITestString(t, publishData, "previous_good_version_id") != secondID {
 		t.Fatalf("publish projection = %#v", publishData)
@@ -2655,7 +2656,7 @@ func TestEvolveCLI_RoundTripCandidateReportPublishRollback(t *testing.T) {
 		"active_version_id",
 		"previous_good_version_id",
 	)
-	if evolveCLITestInt64(t, rollbackData, "generation") != 4 ||
+	if evolveCLITestGeneration(t, rollbackData) != 4 ||
 		evolveCLITestString(t, rollbackData, "active_version_id") != secondID ||
 		evolveCLITestString(t, rollbackData, "previous_good_version_id") != firstID {
 		t.Fatalf("rollback projection = %#v", rollbackData)
@@ -2705,7 +2706,7 @@ func TestEvolveCLI_RoundTripCandidateReportPublishRollback(t *testing.T) {
 		evolveCLITestBool(t, statusData, "kill_switch") ||
 		evolveCLITestString(t, statusData, "active_version_id") != secondID ||
 		evolveCLITestString(t, statusData, "previous_good_version_id") != firstID ||
-		evolveCLITestInt64(t, statusData, "generation") != 4 ||
+		evolveCLITestGeneration(t, statusData) != 4 ||
 		evolveCLITestBool(t, statusData, "stale") ||
 		len(evolveCLITestStrings(t, statusData, "reason_codes")) != 0 ||
 		evolveCLITestBool(t, statusData, "corrupt") ||
@@ -3741,8 +3742,8 @@ func TestEvolveCLI_L2InputExactlyAtLimitAccepted(t *testing.T) {
 		maxCandidateJSONBytes,
 	)
 	candidatePath := filepath.Join(t.TempDir(), "candidate-at-limit.json")
-	if err := os.WriteFile(candidatePath, candidateJSON, 0o600); err != nil {
-		t.Fatalf("write candidate input: %v", err)
+	if writeErr := os.WriteFile(candidatePath, candidateJSON, 0o600); writeErr != nil {
+		t.Fatalf("write candidate input: %v", writeErr)
 	}
 
 	for _, input := range []struct {
@@ -3903,7 +3904,7 @@ func TestEvolveCLI_L2InputOverLimitAndUnavailable(t *testing.T) {
 	}
 
 	t.Run("stdin read error remains invalid arguments", func(t *testing.T) {
-		var stdout, stderr bytes.Buffer
+		var stdout bytes.Buffer
 		exit := runEvolveCLI(
 			[]string{
 				"evolve",
@@ -3913,14 +3914,13 @@ func TestEvolveCLI_L2InputOverLimitAndUnavailable(t *testing.T) {
 			},
 			evolveCLITestErrorReader{},
 			&stdout,
-			&stderr,
 			deps,
 		)
 		result := evolveCLITestDecodeResult(
 			t,
 			exit,
 			stdout.String(),
-			stderr.String(),
+			"",
 		)
 		evoTestAssertFailure(
 			t,
@@ -4013,19 +4013,18 @@ func TestEvolveCLI_L2InputReadFailures(t *testing.T) {
 			})
 
 			t.Run("stdin read failure", func(t *testing.T) {
-				var stdout, stderr bytes.Buffer
+				var stdout bytes.Buffer
 				exit := runEvolveCLI(
 					commandArgs("-"),
 					evolveCLITestErrorReader{},
 					&stdout,
-					&stderr,
 					deps,
 				)
 				result := evolveCLITestDecodeResult(
 					t,
 					exit,
 					stdout.String(),
-					stderr.String(),
+					"",
 				)
 				assertInvalidArguments(t, result)
 			})
@@ -4264,8 +4263,8 @@ func TestMapEvolveCLIError_TypedEvolutionClasses(t *testing.T) {
 			evolution.ReportPromotion,
 			"",
 		)
-		if _, err := service.ImportReport(ctx, promotion); err != nil {
-			t.Fatalf("ImportReport: %v", err)
+		if _, importErr := service.ImportReport(ctx, promotion); importErr != nil {
+			t.Fatalf("ImportReport: %v", importErr)
 		}
 		gate, err := service.GateRawReport(ctx, promotion.ContentSHA256)
 		if err != nil {
@@ -4323,6 +4322,44 @@ func TestMapEvolveCLIError_TypedEvolutionClasses(t *testing.T) {
 			)
 		}
 	})
+}
+
+func TestEvolveCLIFixedFailureCodes(t *testing.T) {
+	tests := []struct {
+		name string
+		got  cliFailure
+		want cliFailure
+	}{
+		{
+			name: "untrusted evaluator",
+			got:  cliFailureUntrustedEvaluator,
+			want: cliFailure{
+				code:    "untrusted_evaluator",
+				message: "untrusted evaluator",
+				exit:    4,
+			},
+		},
+		{
+			name: "dataset role mismatch",
+			got:  cliFailureDatasetRoleMismatch,
+			want: cliFailure{
+				code:    "dataset_role_mismatch",
+				message: "dataset role mismatch",
+				exit:    4,
+			},
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			if testCase.got != testCase.want {
+				t.Fatalf(
+					"fixed failure = %+v, want %+v",
+					testCase.got,
+					testCase.want,
+				)
+			}
+		})
+	}
 }
 
 func TestMapEvolveCLIError_IgnoresContractLikeText(t *testing.T) {

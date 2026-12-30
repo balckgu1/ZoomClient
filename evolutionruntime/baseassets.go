@@ -149,21 +149,24 @@ func BuildBaseFingerprint(
 	if err != nil {
 		return evolution.BaseFingerprint{}, nil, err
 	}
-	if err := checkEvolutionAdapterContext(ctx); err != nil {
+	err = checkEvolutionAdapterContext(ctx)
+	if err != nil {
 		return evolution.BaseFingerprint{}, nil, err
 	}
 	permissionSHA256, err := PermissionPolicySHA256(permitManager)
 	if err != nil {
 		return evolution.BaseFingerprint{}, nil, err
 	}
-	if err := checkEvolutionAdapterContext(ctx); err != nil {
+	err = checkEvolutionAdapterContext(ctx)
+	if err != nil {
 		return evolution.BaseFingerprint{}, nil, err
 	}
 	modelSHA256, err := ModelIdentitySHA256(preset)
 	if err != nil {
 		return evolution.BaseFingerprint{}, nil, err
 	}
-	if err := checkEvolutionAdapterContext(ctx); err != nil {
+	err = checkEvolutionAdapterContext(ctx)
+	if err != nil {
 		return evolution.BaseFingerprint{}, nil, err
 	}
 

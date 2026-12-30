@@ -223,7 +223,7 @@ func (s *devDatasetSource) readManifest(
 	ctx context.Context,
 	id string,
 	version string,
-) ([]byte, error) {
+) (data []byte, returnErr error) {
 	rootPath := filepath.Clean(s.dataRoot)
 	rootInfo, err := os.Lstat(rootPath)
 	if err != nil {
@@ -250,8 +250,10 @@ func (s *devDatasetSource) readManifest(
 		openedRootInfo.Mode()&os.ModeSymlink != 0 ||
 		!openedRootInfo.IsDir() ||
 		!os.SameFile(rootInfo, openedRootInfo) {
-		_ = root.Close()
-		return nil, devDatasetInvalidConfig("dev dataset root")
+		return nil, devDatasetCloseWithError(
+			root,
+			devDatasetInvalidConfig("dev dataset root"),
+		)
 	}
 	afterRootInfo, err := os.Lstat(rootPath)
 	if err != nil ||
@@ -259,13 +261,17 @@ func (s *devDatasetSource) readManifest(
 		!afterRootInfo.IsDir() ||
 		!os.SameFile(rootInfo, afterRootInfo) ||
 		!os.SameFile(openedRootInfo, afterRootInfo) {
-		_ = root.Close()
-		return nil, devDatasetInvalidConfig("dev dataset root")
+		return nil, devDatasetCloseWithError(
+			root,
+			devDatasetInvalidConfig("dev dataset root"),
+		)
 	}
 	roots := []*os.Root{root}
 	defer func() {
-		for i := len(roots) - 1; i >= 0; i-- {
-			_ = roots[i].Close()
+		if closeErr := devDatasetCloseRoots(roots); closeErr != nil &&
+			returnErr == nil {
+			data = nil
+			returnErr = closeErr
 		}
 	}()
 
@@ -300,12 +306,17 @@ func (s *devDatasetSource) readManifest(
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && returnErr == nil {
+			data = nil
+			returnErr = closeErr
+		}
+	}()
 
-	if err := devDatasetContextError(ctx); err != nil {
-		return nil, err
+	if contextErr := devDatasetContextError(ctx); contextErr != nil {
+		return nil, contextErr
 	}
-	data, err := io.ReadAll(
+	data, err = io.ReadAll(
 		io.LimitReader(file, maxDevDatasetManifestBytes+1),
 	)
 	if err != nil {
@@ -314,10 +325,31 @@ func (s *devDatasetSource) readManifest(
 	if len(data) > maxDevDatasetManifestBytes {
 		return nil, devDatasetInvalidCandidate("dev dataset manifest size")
 	}
-	if err := devDatasetContextError(ctx); err != nil {
-		return nil, err
+	if contextErr := devDatasetContextError(ctx); contextErr != nil {
+		return nil, contextErr
 	}
 	return data, nil
+}
+
+func devDatasetCloseWithError(closer io.Closer, primary error) error {
+	closeErr := closer.Close()
+	if primary != nil {
+		return primary
+	}
+	if closeErr != nil {
+		return devDatasetInvalidConfig("dev dataset close")
+	}
+	return nil
+}
+
+func devDatasetCloseRoots(roots []*os.Root) error {
+	var closeErr error
+	for i := len(roots) - 1; i >= 0; i-- {
+		if err := roots[i].Close(); err != nil && closeErr == nil {
+			closeErr = devDatasetInvalidConfig("dev dataset close")
+		}
+	}
+	return closeErr
 }
 
 func devDatasetOpenChildDir(parent *os.Root, name string) (*os.Root, error) {
@@ -337,16 +369,20 @@ func devDatasetOpenChildDir(parent *os.Root, name string) (*os.Root, error) {
 		openedInfo.Mode()&os.ModeSymlink != 0 ||
 		!openedInfo.IsDir() ||
 		!os.SameFile(info, openedInfo) {
-		_ = child.Close()
-		return nil, devDatasetInvalidConfig("dev dataset path component")
+		return nil, devDatasetCloseWithError(
+			child,
+			devDatasetInvalidConfig("dev dataset path component"),
+		)
 	}
 	afterInfo, err := parent.Lstat(name)
 	if err != nil ||
 		afterInfo.Mode()&os.ModeSymlink != 0 ||
 		!afterInfo.IsDir() ||
 		!os.SameFile(info, afterInfo) {
-		_ = child.Close()
-		return nil, devDatasetInvalidConfig("dev dataset path component")
+		return nil, devDatasetCloseWithError(
+			child,
+			devDatasetInvalidConfig("dev dataset path component"),
+		)
 	}
 	return child, nil
 }
@@ -375,26 +411,34 @@ func devDatasetOpenManifest(
 		openedInfo.Mode()&os.ModeSymlink != 0 ||
 		!openedInfo.Mode().IsRegular() ||
 		!os.SameFile(info, openedInfo) {
-		_ = file.Close()
-		return nil, devDatasetInvalidConfig("dev dataset manifest path")
+		return nil, devDatasetCloseWithError(
+			file,
+			devDatasetInvalidConfig("dev dataset manifest path"),
+		)
 	}
 	if openedInfo.Size() > maxDevDatasetManifestBytes {
-		_ = file.Close()
-		return nil, devDatasetInvalidCandidate("dev dataset manifest size")
+		return nil, devDatasetCloseWithError(
+			file,
+			devDatasetInvalidCandidate("dev dataset manifest size"),
+		)
 	}
 	afterInfo, err := parent.Lstat("manifest.json")
 	if err != nil ||
 		afterInfo.Mode()&os.ModeSymlink != 0 ||
 		!afterInfo.Mode().IsRegular() ||
 		!os.SameFile(info, afterInfo) {
-		_ = file.Close()
-		return nil, devDatasetInvalidConfig("dev dataset manifest path")
+		return nil, devDatasetCloseWithError(
+			file,
+			devDatasetInvalidConfig("dev dataset manifest path"),
+		)
 	}
 	canonicalManifest, err := filepath.EvalSymlinks(manifestPath)
 	if err != nil ||
 		!devDatasetPathContained(canonicalRoot, canonicalManifest) {
-		_ = file.Close()
-		return nil, devDatasetInvalidConfig("dev dataset manifest path")
+		return nil, devDatasetCloseWithError(
+			file,
+			devDatasetInvalidConfig("dev dataset manifest path"),
+		)
 	}
 	return file, nil
 }
@@ -937,14 +981,7 @@ func devDatasetContainsForbiddenBoundary(value string) bool {
 func devDatasetManifestSHA256(
 	manifest devDatasetManifest,
 ) (string, error) {
-	payload := devDatasetCanonicalPayload{
-		ManifestVersion: manifest.ManifestVersion,
-		ID:              manifest.ID,
-		Version:         manifest.Version,
-		Role:            manifest.Role,
-		CaseCount:       manifest.CaseCount,
-		Cases:           manifest.Cases,
-	}
+	payload := devDatasetCanonicalPayload(manifest)
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return "", devDatasetInvalidCandidate(

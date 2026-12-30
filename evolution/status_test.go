@@ -167,8 +167,8 @@ func requireStatusExactContextError(
 ) {
 	t.Helper()
 	requireStatusZeroReport(t, got)
-	if err != want {
-		t.Fatalf("Status error = %v, want exact %v", err, want)
+	if !errors.Is(err, want) {
+		t.Fatalf("Status error = %v, want %v", err, want)
 	}
 }
 
@@ -904,7 +904,7 @@ func TestStatus_ActiveManifestOutcomes(t *testing.T) {
 			t.Fatalf("projectDir: %v", err)
 		}
 		activePath := filepath.Join(projectDir, storeActiveFileName)
-		if err := os.WriteFile(activePath, []byte("{not-json"), 0o600); err != nil {
+		if err = os.WriteFile(activePath, []byte("{not-json"), 0o600); err != nil {
 			t.Fatalf("corrupt active manifest: %v", err)
 		}
 		filesBefore := storeTestProjectFiles(t, projectDir)
@@ -2061,9 +2061,9 @@ func TestVersionStoreErrorMappers_ContextPrecedence(t *testing.T) {
 				{name: "status", fn: mapStatusVersionStoreError},
 			} {
 				got := mapper.fn("context", joined)
-				if got != testCase.err {
+				if !errors.Is(got, testCase.err) {
 					t.Fatalf(
-						"%s mapper error = %v, want exact %v",
+						"%s mapper error = %v, want %v",
 						mapper.name,
 						got,
 						testCase.err,
@@ -2225,7 +2225,8 @@ func TestStatus_ContextAndNilInputs(t *testing.T) {
 			ModeEvaluate,
 			f.dependencies(nil),
 		)
-		got, err := service.Status(nil)
+		var nilContext context.Context
+		got, err := service.Status(nilContext)
 		requireStatusZeroReport(t, got)
 		requireErrorIs(t, err, ErrInvalidConfig)
 		if f.killSwitch.calls != 0 ||

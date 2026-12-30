@@ -189,11 +189,6 @@ func NewService(
 	return service, nil
 }
 
-func normalizeConfiguredMode(mode Mode) Mode {
-	normalized, _ := normalizeConfiguredModeWithValidity(mode)
-	return normalized
-}
-
 func normalizeConfiguredModeWithValidity(mode Mode) (Mode, bool) {
 	switch Mode(strings.ToLower(strings.TrimSpace(string(mode)))) {
 	case ModeDisabled:
@@ -352,7 +347,7 @@ func (s *Service) Propose(
 	if err != nil {
 		return Candidate{}, err
 	}
-	if err := s.checkKillSwitch(ctx); err != nil {
+	if err = s.checkKillSwitch(ctx); err != nil {
 		return Candidate{}, err
 	}
 
@@ -394,17 +389,17 @@ func (s *Service) Propose(
 		BaseAssets:      baseSnapshot.Assets,
 		ActiveVersion:   activeVersion,
 	}
-	if err := validateProposalRequestShape(request); err != nil {
+	if err = validateProposalRequestShape(request); err != nil {
 		return Candidate{}, err
 	}
 	requestSHA, err := proposalRequestSHA256(request)
 	if err != nil {
 		return Candidate{}, err
 	}
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return Candidate{}, err
 	}
-	if err := s.checkKillSwitch(ctx); err != nil {
+	if err = s.checkKillSwitch(ctx); err != nil {
 		return Candidate{}, err
 	}
 
@@ -415,10 +410,10 @@ func (s *Service) Propose(
 		}
 		return Candidate{}, sanitizeProposerError(err)
 	}
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return Candidate{}, err
 	}
-	if err := validateCandidateProposerMetadata(proposerMetadata, raw); err != nil {
+	if err = validateCandidateProposerMetadata(proposerMetadata, raw); err != nil {
 		return Candidate{}, err
 	}
 
@@ -442,14 +437,14 @@ func (s *Service) Propose(
 	if err != nil {
 		return Candidate{}, err
 	}
-	if err := ValidateCandidate(candidate); err != nil {
+	if err = ValidateCandidate(candidate); err != nil {
 		return Candidate{}, err
 	}
 
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return Candidate{}, err
 	}
-	if err := s.checkKillSwitch(ctx); err != nil {
+	if err = s.checkKillSwitch(ctx); err != nil {
 		return Candidate{}, err
 	}
 	currentParent, _, err := s.loadActiveVersion(ctx, false)
@@ -589,7 +584,7 @@ func (s *Service) GateRawReport(
 		report.ProjectIDHash != s.projectHash {
 		return GateResult{}, fmt.Errorf("%w: raw report identity", ErrInvalidCandidate)
 	}
-	if err := ValidateRunnerReport(report); err != nil {
+	if err = ValidateRunnerReport(report); err != nil {
 		return GateResult{}, fmt.Errorf("%w: raw report", ErrInvalidCandidate)
 	}
 	if report.Kind != ReportPromotion {
@@ -600,14 +595,14 @@ func (s *Service) GateRawReport(
 	}
 
 	decision := Decide(report, s.cfg.Gate)
-	if err := s.checkKillSwitch(ctx); err != nil {
+	if err = s.checkKillSwitch(ctx); err != nil {
 		return GateResult{}, err
 	}
 	now, err := s.currentTime()
 	if err != nil {
 		return GateResult{}, err
 	}
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return GateResult{}, err
 	}
 	stored, err := newGateEvaluationReport(
@@ -722,7 +717,7 @@ func (s *Service) CreateVersion(
 	if err != nil {
 		return Version{}, err
 	}
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return Version{}, err
 	}
 	version := Version{
@@ -817,14 +812,14 @@ func (s *Service) ConfirmFinal(
 		return stored, nil
 	}
 
-	if err := s.checkKillSwitch(ctx); err != nil {
+	if err = s.checkKillSwitch(ctx); err != nil {
 		return EvaluationReport{}, err
 	}
 	now, err := s.currentTime()
 	if err != nil {
 		return EvaluationReport{}, err
 	}
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return EvaluationReport{}, err
 	}
 	stored, err = newGateEvaluationReport(
@@ -844,7 +839,7 @@ func (s *Service) ConfirmFinal(
 	if saveRawErr != nil {
 		return EvaluationReport{}, mapVersionStoreError("save raw report", saveRawErr)
 	}
-	if err := s.checkKillSwitch(ctx); err != nil {
+	if err = s.checkKillSwitch(ctx); err != nil {
 		return EvaluationReport{}, err
 	}
 	saveReportErr := s.store.SaveReport(ctx, s.projectHash, stored)
@@ -951,14 +946,14 @@ func (s *Service) Publish(
 	if err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := validatePublishCandidateVersion(version, candidate); err != nil {
+	if err = validatePublishCandidateVersion(version, candidate); err != nil {
 		return ActiveManifest{}, err
 	}
 	final, err := s.loadPublishFinalReport(ctx, version)
 	if err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := s.validatePublishVersionGraph(
+	if err = s.validatePublishVersionGraph(
 		ctx,
 		version,
 		candidate,
@@ -969,14 +964,14 @@ func (s *Service) Publish(
 	}
 
 	policySHA256 := GatePolicySHA256(s.cfg.Gate)
-	if err := recheckPublishGateReport(
+	if err = recheckPublishGateReport(
 		promotion,
 		s.cfg.Gate,
 		policySHA256,
 	); err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := recheckPublishGateReport(
+	if err = recheckPublishGateReport(
 		final,
 		s.cfg.Gate,
 		policySHA256,
@@ -990,17 +985,17 @@ func (s *Service) Publish(
 			ErrInvalidConfig,
 		)
 	}
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return ActiveManifest{}, err
 	}
 	now, err := s.currentTime()
 	if err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return ActiveManifest{}, err
 	}
-	if _, err := s.loadEvidence(
+	if _, err = s.loadEvidence(
 		ctx,
 		candidate.EvidenceIDs,
 		now,
@@ -1085,11 +1080,11 @@ func (s *Service) Rollback(
 		return ActiveManifest{}, err
 	}
 	if !killSwitchActive {
-		if err := s.requireRollbackMode(ctx); err != nil {
+		if err = s.requireRollbackMode(ctx); err != nil {
 			return ActiveManifest{}, err
 		}
 	}
-	if err := s.requireRollbackDependencies(); err != nil {
+	if err = s.requireRollbackDependencies(); err != nil {
 		return ActiveManifest{}, err
 	}
 
@@ -1122,7 +1117,7 @@ func (s *Service) Rollback(
 	if err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return ActiveManifest{}, err
 	}
 	if graph.version.ID != targetVersionID ||
@@ -1132,7 +1127,7 @@ func (s *Service) Rollback(
 			ErrCorruptStore,
 		)
 	}
-	if err := s.checkCandidateEvidenceFreshness(ctx, graph.candidate); err != nil {
+	if err = s.checkCandidateEvidenceFreshness(ctx, graph.candidate); err != nil {
 		if errors.Is(err, ErrStale) {
 			return ActiveManifest{}, preserveErrorClass(
 				err,
@@ -1196,17 +1191,17 @@ func (s *Service) Rollback(
 		)
 	}
 
-	if err := checkExecutionContext(ctx); err != nil {
+	if err = checkExecutionContext(ctx); err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := recheckPublishGateReport(
+	if err = recheckPublishGateReport(
 		graph.promotion,
 		s.cfg.Gate,
 		currentPolicySHA256,
 	); err != nil {
 		return ActiveManifest{}, err
 	}
-	if err := recheckPublishGateReport(
+	if err = recheckPublishGateReport(
 		graph.final,
 		s.cfg.Gate,
 		currentPolicySHA256,
@@ -1864,7 +1859,7 @@ func (s *Service) loadActiveVersion(
 		}
 		return "", nil, mapVersionStoreError("active manifest", err)
 	}
-	if err := validateActiveManifestObject(manifest); err != nil {
+	if err = validateActiveManifestObject(manifest); err != nil {
 		return "", nil, mapVersionStoreError("active manifest", err)
 	}
 	if manifest.ProjectIDHash != s.projectHash {
@@ -1886,7 +1881,7 @@ func (s *Service) loadActiveVersion(
 	if err != nil {
 		return "", nil, mapVersionStoreError("active version", err)
 	}
-	if err := validateVersionObject(version); err != nil {
+	if err = validateVersionObject(version); err != nil {
 		return "", nil, mapVersionStoreError("active version", err)
 	}
 	if version.ProjectIDHash != s.projectHash || version.ID != manifest.ActiveVersionID {
@@ -1908,7 +1903,7 @@ func publicArtifactsFromRefs(refs []ArtifactRef) ([]PublicAssetInfo, error) {
 	}
 	assets := make([]PublicAssetInfo, 0, len(refs))
 	for _, ref := range refs {
-		kind := ""
+		var kind string
 		switch ref.Kind {
 		case ArtifactPromptGuidance:
 			kind = "prompt"
@@ -2647,11 +2642,11 @@ func mapContextError(err error) error {
 func (s *FileVersionStore) LoadVersion(
 	ctx context.Context,
 	projectHash, versionID string,
-) (Version, error) {
-	if err := storeContextErr(ctx); err != nil {
+) (version Version, err error) {
+	if err = storeContextErr(ctx); err != nil {
 		return Version{}, err
 	}
-	if _, err := s.projectDir(projectHash); err != nil {
+	if _, err = s.projectDir(projectHash); err != nil {
 		return Version{}, err
 	}
 	project, err := s.openProjectRoot(projectHash, false)
@@ -2661,8 +2656,10 @@ func (s *FileVersionStore) LoadVersion(
 		}
 		return Version{}, err
 	}
-	defer project.close()
-	version, err := s.loadVersionFileAt(project, versionID)
+	defer func() {
+		err = mergeStoreCleanupError(err, project.close(), "close project directory")
+	}()
+	version, err = s.loadVersionFileAt(project, versionID)
 	if contextErr := storeContextErr(ctx); contextErr != nil {
 		return Version{}, contextErr
 	}
@@ -2677,11 +2674,11 @@ func (s *FileVersionStore) LoadVersion(
 func (s *FileVersionStore) LoadCandidate(
 	ctx context.Context,
 	projectHash, candidateID string,
-) (Candidate, error) {
-	if err := storeContextErr(ctx); err != nil {
+) (candidate Candidate, err error) {
+	if err = storeContextErr(ctx); err != nil {
 		return Candidate{}, err
 	}
-	if _, err := s.projectDir(projectHash); err != nil {
+	if _, err = s.projectDir(projectHash); err != nil {
 		return Candidate{}, err
 	}
 	project, err := s.openProjectRoot(projectHash, false)
@@ -2691,8 +2688,10 @@ func (s *FileVersionStore) LoadCandidate(
 		}
 		return Candidate{}, err
 	}
-	defer project.close()
-	candidate, err := s.loadCandidateByIDAt(project, candidateID)
+	defer func() {
+		err = mergeStoreCleanupError(err, project.close(), "close project directory")
+	}()
+	candidate, err = s.loadCandidateByIDAt(project, candidateID)
 	if contextErr := storeContextErr(ctx); contextErr != nil {
 		return Candidate{}, contextErr
 	}

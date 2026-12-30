@@ -478,7 +478,3 @@ func evolutionPermissionRulesFingerprint(
 func evolutionRedactPermissionCredentialValues(value string) string {
 	return evolutionruntime.RedactPermissionCredentialValues(value)
 }
-
-func evolutionModelIdentitySHA256(preset *model.Preset) (string, error) {
-	return evolutionruntime.ModelIdentitySHA256(preset)
-}

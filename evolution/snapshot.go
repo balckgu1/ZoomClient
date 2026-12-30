@@ -72,8 +72,8 @@ func PrepareRuntimeSnapshot(
 	if err != nil {
 		return RuntimeSnapshot{}, mapVersionStoreError("active manifest", err)
 	}
-	if err := validateActiveManifestObject(active); err != nil {
-		return RuntimeSnapshot{}, mapVersionStoreError("active manifest", err)
+	if validateErr := validateActiveManifestObject(active); validateErr != nil {
+		return RuntimeSnapshot{}, mapVersionStoreError("active manifest", validateErr)
 	}
 	if active.ProjectIDHash != service.projectHash {
 		return RuntimeSnapshot{}, fmt.Errorf("%w: active manifest project", ErrCorruptStore)
@@ -131,29 +131,29 @@ func MaterializeSnapshot(
 	dataRoot, projectHash string,
 	version Version,
 	artifacts []Artifact,
-) (RuntimeSnapshot, error) {
+) (snapshot RuntimeSnapshot, err error) {
 	if dataRoot == "" {
 		return RuntimeSnapshot{}, storeInvalidArgument("snapshot data root")
 	}
 	if !isLowerHexSHA256(projectHash) {
 		return RuntimeSnapshot{}, storeInvalidArgument("project hash")
 	}
-	if err := validateVersionObject(version); err != nil {
+	if err = validateVersionObject(version); err != nil {
 		return RuntimeSnapshot{}, err
 	}
 	if version.ProjectIDHash != projectHash {
 		return RuntimeSnapshot{}, storeCorrupt("snapshot project mismatch")
 	}
-	if err := validateFinalizedArtifacts(artifacts); err != nil {
+	if err = validateFinalizedArtifacts(artifacts); err != nil {
 		return RuntimeSnapshot{}, err
 	}
-	if err := validateSnapshotArtifactRefs(version.Artifacts, artifacts); err != nil {
+	if err = validateSnapshotArtifactRefs(version.Artifacts, artifacts); err != nil {
 		return RuntimeSnapshot{}, err
 	}
 
 	skillArtifacts := snapshotSkillArtifacts(artifacts)
 	for _, artifact := range skillArtifacts {
-		if err := validateSkillWithRegistry(artifact); err != nil {
+		if err = validateSkillWithRegistry(artifact); err != nil {
 			return RuntimeSnapshot{}, err
 		}
 	}
@@ -163,21 +163,27 @@ func MaterializeSnapshot(
 	if err != nil {
 		return RuntimeSnapshot{}, err
 	}
-	defer project.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, project.close(), "close snapshot project directory")
+	}()
 
 	snapshots, _, err := openOrCreateSnapshotDirectory(project, snapshotStoreDirectoryName)
 	if err != nil {
 		return RuntimeSnapshot{}, err
 	}
-	defer snapshots.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, snapshots.close(), "close snapshot root")
+	}()
 
 	versionDir, versionDirCreated, err := openOrCreateSnapshotDirectory(snapshots, version.ID)
 	if err != nil {
 		return RuntimeSnapshot{}, err
 	}
 	if !versionDirCreated {
-		defer versionDir.close()
-		if err := validateExistingSnapshot(store, snapshots, versionDir, skillArtifacts); err != nil {
+		defer func() {
+			err = mergeStoreCleanupError(err, versionDir.close(), "close snapshot version directory")
+		}()
+		if err = validateExistingSnapshot(store, snapshots, versionDir, skillArtifacts); err != nil {
 			return RuntimeSnapshot{}, err
 		}
 		return runtimeSnapshot(projectHash, version, artifacts, filepath.Join(
@@ -190,29 +196,43 @@ func MaterializeSnapshot(
 	cleanupVersion := true
 	defer func() {
 		if cleanupVersion {
-			_ = snapshots.root.RemoveAll(version.ID)
+			err = mergeStoreCleanupError(
+				err,
+				snapshots.root.RemoveAll(version.ID),
+				"remove snapshot version directory",
+			)
 		}
 	}()
-	defer versionDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, versionDir.close(), "close snapshot version directory")
+	}()
 
 	skillsDir, created, err := openOrCreateSnapshotDirectory(versionDir, snapshotSkillsDirectoryName)
 	if err != nil {
 		return RuntimeSnapshot{}, err
 	}
 	if !created {
-		_ = skillsDir.close()
-		return RuntimeSnapshot{}, storeCorrupt("snapshot skills directory conflict")
+		return RuntimeSnapshot{}, mergeStoreCleanupError(
+			storeCorrupt("snapshot skills directory conflict"),
+			skillsDir.close(),
+			"close snapshot skills directory",
+		)
 	}
-	defer skillsDir.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, skillsDir.close(), "close snapshot skills directory")
+	}()
 
 	for _, artifact := range skillArtifacts {
-		skillDir, skillCreated, err := openOrCreateSnapshotDirectory(skillsDir, artifact.Name)
-		if err != nil {
-			return RuntimeSnapshot{}, err
+		skillDir, skillCreated, openErr := openOrCreateSnapshotDirectory(skillsDir, artifact.Name)
+		if openErr != nil {
+			return RuntimeSnapshot{}, openErr
 		}
 		if !skillCreated {
-			_ = skillDir.close()
-			return RuntimeSnapshot{}, storeCorrupt("snapshot skill directory conflict")
+			return RuntimeSnapshot{}, mergeStoreCleanupError(
+				storeCorrupt("snapshot skill directory conflict"),
+				skillDir.close(),
+				"close snapshot skill directory",
+			)
 		}
 		writeErr := writeSnapshotFileAt(skillDir, snapshotSkillFileName, []byte(artifact.Content))
 		closeErr := skillDir.close()
@@ -319,18 +339,24 @@ func validateSkillRegistry(
 	artifact Artifact,
 	expectedManifest skills.SkillManifest,
 	expectedBody string,
-) error {
+) (err error) {
 	tempRoot, err := os.MkdirTemp("", "zoomclient-skill-registry-*")
 	if err != nil {
 		return storeIO("create skill registry probe")
 	}
-	defer os.RemoveAll(tempRoot)
+	defer func() {
+		err = mergeStoreCleanupError(
+			err,
+			os.RemoveAll(tempRoot),
+			"remove skill registry probe",
+		)
+	}()
 
 	skillDir := filepath.Join(tempRoot, artifact.Name)
-	if err := os.Mkdir(skillDir, snapshotDirectoryMode); err != nil {
+	if err = os.Mkdir(skillDir, snapshotDirectoryMode); err != nil {
 		return storeIO("create skill registry probe directory")
 	}
-	if err := os.Chmod(skillDir, snapshotDirectoryMode); err != nil {
+	if err = os.Chmod(skillDir, snapshotDirectoryMode); err != nil {
 		return storeIO("set skill registry probe directory mode")
 	}
 	skillPath := filepath.Join(skillDir, snapshotSkillFileName)
@@ -338,9 +364,12 @@ func validateSkillRegistry(
 	if err != nil {
 		return storeIO("create skill registry probe file")
 	}
-	if err := file.Chmod(snapshotFileMode); err != nil {
-		_ = file.Close()
-		return storeIO("set skill registry probe file mode")
+	if err = file.Chmod(snapshotFileMode); err != nil {
+		return mergeStoreCleanupError(
+			storeIO("set skill registry probe file mode"),
+			file.Close(),
+			"close skill registry probe file",
+		)
 	}
 	written, writeErr := file.Write([]byte(artifact.Content))
 	closeErr := file.Close()
@@ -368,7 +397,7 @@ func validateSkillRegistry(
 		return invalidCandidate("skill registry contents")
 	}
 	var loaded registrySkillXML
-	if err := xml.Unmarshal([]byte(fullText), &loaded); err != nil {
+	if err = xml.Unmarshal([]byte(fullText), &loaded); err != nil {
 		return invalidCandidate("skill registry contents")
 	}
 	if loaded.Name != artifact.Name ||
@@ -390,9 +419,12 @@ func openOrCreateSnapshotDirectory(parent *storeDir, name string) (*storeDir, bo
 	case errors.Is(statErr, os.ErrNotExist):
 		if err := parent.root.Mkdir(name, snapshotDirectoryMode); err == nil {
 			created = true
-			if err := parent.root.Chmod(name, snapshotDirectoryMode); err != nil {
-				_ = parent.root.Remove(name)
-				return nil, false, storeIO("set snapshot directory mode")
+			if chmodErr := parent.root.Chmod(name, snapshotDirectoryMode); chmodErr != nil {
+				return nil, false, mergeStoreCleanupError(
+					storeIO("set snapshot directory mode"),
+					parent.root.Remove(name),
+					"remove snapshot directory",
+				)
 			}
 		} else if !errors.Is(err, os.ErrExist) {
 			return nil, false, storeIO("create snapshot directory")
@@ -403,20 +435,33 @@ func openOrCreateSnapshotDirectory(parent *storeDir, name string) (*storeDir, bo
 
 	dir, err := openChildStoreDir(parent, name, false)
 	if err != nil {
-		if created {
-			_ = parent.root.Remove(name)
-		}
+		mappedErr := err
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, storeCorrupt("snapshot directory missing")
+			mappedErr = storeCorrupt("snapshot directory missing")
 		}
-		return nil, false, err
-	}
-	if err := validateSnapshotDirectoryMode(dir, "snapshot directory"); err != nil {
-		_ = dir.close()
 		if created {
-			_ = parent.root.Remove(name)
+			return nil, false, mergeStoreCleanupError(
+				mappedErr,
+				parent.root.Remove(name),
+				"remove snapshot directory",
+			)
 		}
-		return nil, false, err
+		return nil, false, mappedErr
+	}
+	if modeErr := validateSnapshotDirectoryMode(dir, "snapshot directory"); modeErr != nil {
+		cleanupErr := dir.close()
+		if created {
+			cleanupErr = mergeStoreCleanupError(
+				cleanupErr,
+				parent.root.Remove(name),
+				"remove snapshot directory",
+			)
+		}
+		return nil, false, mergeStoreCleanupError(
+			modeErr,
+			cleanupErr,
+			"close snapshot directory",
+		)
 	}
 	return dir, created, nil
 }
@@ -434,7 +479,12 @@ func openSnapshotProjectRoot(store *FileVersionStore, projectHash string) (*stor
 		storeControlledDirectoryName,
 		"controlled evolution directory",
 	)
-	_ = dataRoot.close()
+	controlled, err = closeSnapshotAncestor(
+		dataRoot,
+		controlled,
+		err,
+		"close snapshot data root",
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -443,16 +493,49 @@ func openSnapshotProjectRoot(store *FileVersionStore, projectHash string) (*stor
 		storeProjectsDirectoryName,
 		"projects directory",
 	)
-	_ = controlled.close()
+	projects, err = closeSnapshotAncestor(
+		controlled,
+		projects,
+		err,
+		"close snapshot controlled directory",
+	)
 	if err != nil {
 		return nil, err
 	}
 	project, err := openValidatedSnapshotAncestor(projects, projectHash, "project directory")
-	_ = projects.close()
+	project, err = closeSnapshotAncestor(
+		projects,
+		project,
+		err,
+		"close snapshot projects directory",
+	)
 	if err != nil {
 		return nil, err
 	}
 	return project, nil
+}
+
+func closeSnapshotAncestor(
+	parent, child *storeDir,
+	openErr error,
+	detail string,
+) (*storeDir, error) {
+	cleanupErr := parent.close()
+	if cleanupErr != nil && child != nil {
+		cleanupErr = mergeStoreCleanupError(
+			cleanupErr,
+			child.close(),
+			detail,
+		)
+		child = nil
+	}
+	if openErr != nil {
+		return nil, mergeStoreCleanupError(openErr, cleanupErr, detail)
+	}
+	if cleanupErr != nil {
+		return nil, mergeStoreCleanupError(nil, cleanupErr, detail)
+	}
+	return child, nil
 }
 
 func openValidatedSnapshotAncestor(parent *storeDir, name, label string) (*storeDir, error) {
@@ -460,9 +543,12 @@ func openValidatedSnapshotAncestor(parent *storeDir, name, label string) (*store
 	if err != nil {
 		return nil, err
 	}
-	if err := validateSnapshotDirectoryMode(dir, label); err != nil {
-		_ = dir.close()
-		return nil, err
+	if modeErr := validateSnapshotDirectoryMode(dir, label); modeErr != nil {
+		return nil, mergeStoreCleanupError(
+			modeErr,
+			dir.close(),
+			"close snapshot directory",
+		)
 	}
 	return dir, nil
 }
@@ -472,11 +558,11 @@ func validateExistingSnapshot(
 	snapshots *storeDir,
 	versionDir *storeDir,
 	skillArtifacts []Artifact,
-) error {
-	if err := validateSnapshotDirectoryMode(snapshots, "snapshot root"); err != nil {
+) (err error) {
+	if err = validateSnapshotDirectoryMode(snapshots, "snapshot root"); err != nil {
 		return err
 	}
-	if err := validateSnapshotDirectoryMode(versionDir, "snapshot version"); err != nil {
+	if err = validateSnapshotDirectoryMode(versionDir, "snapshot version"); err != nil {
 		return err
 	}
 	versionNames, err := listStoreDirectoryNames(versionDir)
@@ -494,8 +580,10 @@ func validateExistingSnapshot(
 	if err != nil {
 		return err
 	}
-	defer skillsDir.close()
-	if err := validateSnapshotDirectoryMode(skillsDir, "snapshot skills directory"); err != nil {
+	defer func() {
+		err = mergeStoreCleanupError(err, skillsDir.close(), "close snapshot skills directory")
+	}()
+	if err = validateSnapshotDirectoryMode(skillsDir, "snapshot skills directory"); err != nil {
 		return err
 	}
 
@@ -512,24 +600,28 @@ func validateExistingSnapshot(
 	}
 
 	for _, artifact := range skillArtifacts {
-		skillDir, err := openChildStoreDir(skillsDir, artifact.Name, false)
-		if errors.Is(err, os.ErrNotExist) {
+		skillDir, openErr := openChildStoreDir(skillsDir, artifact.Name, false)
+		if errors.Is(openErr, os.ErrNotExist) {
 			return storeCorrupt("snapshot skill directory missing")
 		}
-		if err != nil {
-			return err
+		if openErr != nil {
+			return openErr
 		}
-		if err := validateSnapshotDirectoryMode(skillDir, "snapshot skill directory"); err != nil {
-			_ = skillDir.close()
-			return err
+		if modeErr := validateSnapshotDirectoryMode(skillDir, "snapshot skill directory"); modeErr != nil {
+			return mergeStoreCleanupError(
+				modeErr,
+				skillDir.close(),
+				"close snapshot skill directory",
+			)
 		}
 		validateErr := validateExistingSnapshotSkill(store, skillDir, artifact)
 		closeErr := skillDir.close()
-		if validateErr != nil {
-			return validateErr
-		}
-		if closeErr != nil {
-			return storeIO("close snapshot skill directory")
+		if validateErr != nil || closeErr != nil {
+			return mergeStoreCleanupError(
+				validateErr,
+				closeErr,
+				"close snapshot skill directory",
+			)
 		}
 	}
 	return nil
@@ -557,8 +649,8 @@ func validateExistingSnapshotSkill(
 	if !isSafeStoreFile(info) {
 		return storeCorrupt("snapshot skill path is not a regular file")
 	}
-	if err := validateSnapshotFileMode(info, "snapshot skill file"); err != nil {
-		return err
+	if validateErr := validateSnapshotFileMode(info, "snapshot skill file"); validateErr != nil {
+		return validateErr
 	}
 	if info.Size() != int64(artifact.Size) {
 		return storeCorrupt("snapshot skill file size")
@@ -575,7 +667,7 @@ func validateExistingSnapshotSkill(
 	return nil
 }
 
-func writeSnapshotFileAt(dir *storeDir, name string, data []byte) error {
+func writeSnapshotFileAt(dir *storeDir, name string, data []byte) (err error) {
 	file, tempName, err := newStoreTempFile(dir)
 	if err != nil {
 		return err
@@ -584,14 +676,18 @@ func writeSnapshotFileAt(dir *storeDir, name string, data []byte) error {
 	tempExists := true
 	defer func() {
 		if fileOpen {
-			_ = file.Close()
+			err = mergeStoreCleanupError(err, file.Close(), "close snapshot temporary file")
 		}
 		if tempExists {
-			_ = dir.root.Remove(tempName)
+			err = mergeStoreCleanupError(
+				err,
+				dir.root.Remove(tempName),
+				"remove snapshot temporary file",
+			)
 		}
 	}()
 
-	if err := file.Chmod(snapshotFileMode); err != nil {
+	if err = file.Chmod(snapshotFileMode); err != nil {
 		return storeIO("set snapshot temporary file mode")
 	}
 	written, err := file.Write(data)
@@ -601,14 +697,14 @@ func writeSnapshotFileAt(dir *storeDir, name string, data []byte) error {
 	if written != len(data) {
 		return storeIO("short snapshot temporary file write")
 	}
-	if err := file.Sync(); err != nil {
+	if err = file.Sync(); err != nil {
 		return storeIO("sync snapshot temporary file")
 	}
 	info, err := file.Stat()
 	if err != nil {
 		return storeIO("stat snapshot temporary file")
 	}
-	if err := file.Close(); err != nil {
+	if err = file.Close(); err != nil {
 		fileOpen = false
 		return storeIO("close snapshot temporary file")
 	}
@@ -621,15 +717,19 @@ func writeSnapshotFileAt(dir *storeDir, name string, data []byte) error {
 	if err != nil || !isSafeStoreFile(current) || !os.SameFile(info, current) {
 		return storeCorrupt("snapshot temporary file replaced")
 	}
-	if err := dir.root.Link(tempName, name); err != nil {
+	if err = dir.root.Link(tempName, name); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return storeCorrupt("snapshot file conflict")
 		}
 		return storeIO("install snapshot skill file")
 	}
-	if err := dir.root.Remove(tempName); err != nil {
-		_ = dir.root.Remove(name)
-		return storeIO("remove snapshot temporary file")
+	if removeErr := dir.root.Remove(tempName); removeErr != nil {
+		cleanupErr := dir.root.Remove(name)
+		return mergeStoreCleanupError(
+			storeIO("remove snapshot temporary file"),
+			cleanupErr,
+			"remove snapshot skill file",
+		)
 	}
 	tempExists = false
 	return nil

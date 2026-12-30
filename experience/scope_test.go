@@ -149,7 +149,7 @@ func scopeRunGit(t *testing.T, dir string, args ...string) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("git executable is unavailable: %v", err)
 	}
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = scopeGitEnv(t)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v failed: %v: %s", args, err, out)
@@ -461,7 +461,11 @@ func TestResolveDataDir_RejectsInvalidPaths(t *testing.T) {
 		if err := os.Chmod(parent, 0); err != nil {
 			t.Skipf("cannot make workspace parent unreadable: %v", err)
 		}
-		defer os.Chmod(parent, 0o700)
+		defer func() {
+			if err := os.Chmod(parent, 0o700); err != nil {
+				t.Errorf("restore workspace parent permissions: %v", err)
+			}
+		}()
 		if _, probeErr := os.Stat(wsPrivate); probeErr == nil {
 			t.Skip("current OS/user can still access chmod 000 directory")
 		} else if errors.Is(probeErr, fs.ErrNotExist) {
@@ -584,8 +588,8 @@ func TestResolveProjectID_IsStableAndStripsCredentials(t *testing.T) {
 				if len(got) > 128 {
 					t.Fatalf("project ID is %d bytes, want <= 128", len(got))
 				}
-				if err := validateProjectID(got); err != nil {
-					t.Fatalf("resolved project ID %q fails validateProjectID: %v", got, err)
+				if validationErr := validateProjectID(got); validationErr != nil {
+					t.Fatalf("resolved project ID %q fails validateProjectID: %v", got, validationErr)
 				}
 				scopeAssertNoLeak(t, err, "user:pass", "token", "FAKE_TEST_ONLY")
 			})
@@ -627,8 +631,8 @@ func TestResolveProjectID_IsStableAndStripsCredentials(t *testing.T) {
 		if len(got) > 128 {
 			t.Fatalf("fallback project ID is %d bytes, want <= 128", len(got))
 		}
-		if err := validateProjectID(got); err != nil {
-			t.Fatalf("fallback project ID %q fails validateProjectID: %v", got, err)
+		if validationErr := validateProjectID(got); validationErr != nil {
+			t.Fatalf("fallback project ID %q fails validateProjectID: %v", got, validationErr)
 		}
 		if strings.Contains(got, "example.invalid") || strings.Contains(got, strings.Repeat("a", 32)) {
 			t.Fatalf("fallback leaked origin content: %q", got)
@@ -906,7 +910,11 @@ func TestKillSwitch_DisablesWhenPresentOrUnreadable(t *testing.T) {
 		if err := os.Chmod(root, 0); err != nil {
 			t.Skipf("cannot make data root unreadable: %v", err)
 		}
-		defer os.Chmod(root, 0o700)
+		defer func() {
+			if err := os.Chmod(root, 0o700); err != nil {
+				t.Errorf("restore data root permissions: %v", err)
+			}
+		}()
 
 		probeErr := func() error {
 			_, err := os.Lstat(flag)
@@ -944,8 +952,8 @@ func TestKillSwitch_DisablesWhenPresentOrUnreadable(t *testing.T) {
 		if !active {
 			t.Fatal("Active() = false when canonical target has flag, want true")
 		}
-		if err := os.Remove(flag); err != nil {
-			t.Fatalf("os.Remove(flag): %v", err)
+		if removeErr := os.Remove(flag); removeErr != nil {
+			t.Fatalf("os.Remove(flag): %v", removeErr)
 		}
 		active, err = NewFileKillSwitch(linkRoot).Active()
 		if err != nil {
@@ -1109,8 +1117,8 @@ func TestService_UsesResolvedDirAndRealFileKillSwitch(t *testing.T) {
 		t.Fatalf("kill-switch-blocked Capture created events file: %v", statErr)
 	}
 
-	if err := os.Remove(flag); err != nil {
-		t.Fatalf("os.Remove(flag): %v", err)
+	if removeErr := os.Remove(flag); removeErr != nil {
+		t.Fatalf("os.Remove(flag): %v", removeErr)
 	}
 	rec, err = svc.Capture(context.Background(), validInput())
 	requireNoError(t, err)

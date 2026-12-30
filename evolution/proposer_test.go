@@ -20,7 +20,6 @@ import (
 const (
 	testProposerModel  = "DeepSeek-V4.1-Flash-1214"
 	testPromptVersion  = "l2-proposer-v1"
-	testCandidateTime  = "2026-12-28T08:00:00Z"
 	testPromptGuidance = "Check results carefully.\n"
 )
 
@@ -100,7 +99,7 @@ func testValidProposalRequest() ProposalRequest {
 }
 
 func testRawCandidateForRequest(req ProposalRequest) Candidate {
-	createdAt, _ := time.Parse(time.RFC3339, testCandidateTime)
+	createdAt := time.Date(2026, time.December, 28, 8, 0, 0, 0, time.UTC)
 	return Candidate{
 		SchemaVersion:         candidateSchemaVersion,
 		ID:                    "cand_" + testSHA256("model-forged-id"),
@@ -566,13 +565,14 @@ func TestStructuredProposer_RejectsHiddenSentinelsAcrossPublicTextProjections(t 
 }
 
 func TestStructuredProposer_RejectsNormalizedHiddenMarkers(t *testing.T) {
-	variants := []string{
+	variants := make([]string, 0, 5+len(normalizedHiddenProposalSentinels))
+	variants = append(variants,
 		strings.ToUpper(hiddenProposalSentinels[3]),
 		`D_promo\private\hidden-verifier.py`,
 		"D_final\\private\\hidden-verifier.py",
 		"Ｔｏｏｌｓ.ToolRegister/run_bash",
 		"R\u200beasoningContent",
-	}
+	)
 	variants = append(variants, normalizedHiddenProposalSentinels...)
 	var failures []string
 	for _, variant := range variants {

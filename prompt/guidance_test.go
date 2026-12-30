@@ -38,7 +38,7 @@ func TestPromptGuidance_IsEscapedAndBeforeSafety(t *testing.T) {
 	if toolIdx < 0 || guidanceIdx < 0 || safetyIdx < 0 {
 		t.Fatalf("missing section index tool=%d guidance=%d safety=%d", toolIdx, guidanceIdx, safetyIdx)
 	}
-	if !(toolIdx < guidanceIdx && guidanceIdx < safetyIdx) {
+	if toolIdx >= guidanceIdx || guidanceIdx >= safetyIdx {
 		t.Fatalf("guidance order tool=%d guidance=%d safety=%d, want tool < guidance < safety",
 			toolIdx, guidanceIdx, safetyIdx)
 	}

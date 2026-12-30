@@ -388,8 +388,8 @@ func (f *serviceFixture) dependencies(proposer Proposer) ServiceDependencies {
 func (f *serviceFixture) metadataProposer() *fakeMetadataProposer {
 	return &fakeMetadataProposer{
 		fakeServiceProposer: &fakeServiceProposer{
-			candidateFn: func(_ context.Context, req ProposalRequest) (Candidate, error) {
-				return testTamperedCandidate(req), nil
+			candidateFn: func(_ context.Context, _ ProposalRequest) (Candidate, error) {
+				return testTamperedCandidate(), nil
 			},
 		},
 		metadata: ProposerMetadata{
@@ -454,7 +454,7 @@ func (f *serviceFixture) expectedRequest() ProposalRequest {
 	}
 }
 
-func testTamperedCandidate(req ProposalRequest) Candidate {
+func testTamperedCandidate() Candidate {
 	createdAt := time.Date(2001, time.January, 2, 3, 4, 5, 0, time.UTC)
 	return Candidate{
 		SchemaVersion:         candidateSchemaVersion,
@@ -616,14 +616,6 @@ func testActiveVersionSummary(version Version) *ActiveVersionSummary {
 			},
 		},
 	}
-}
-
-func testServiceSkillContent(name, body string) string {
-	return fmt.Sprintf(
-		"---\nname: %s\ndescription: Helpful canonical helper\n---\n# Instructions\n%s",
-		name,
-		body,
-	)
 }
 
 func testWriteVersionFile(t *testing.T, root string, version Version) string {
@@ -799,8 +791,8 @@ func TestService_ExperienceOffDoesNotReadStoreOrInvokeProposer(t *testing.T) {
 
 func TestService_ProposeRebuildsStrictRequestAndHashesIt(t *testing.T) {
 	f := newServiceFixture(t)
-	baseProposer := &fakeServiceProposer{candidateFn: func(_ context.Context, req ProposalRequest) (Candidate, error) {
-		return testTamperedCandidate(req), nil
+	baseProposer := &fakeServiceProposer{candidateFn: func(_ context.Context, _ ProposalRequest) (Candidate, error) {
+		return testTamperedCandidate(), nil
 	}}
 	proposer := &fakeMetadataProposer{
 		fakeServiceProposer: baseProposer,
@@ -1701,7 +1693,7 @@ func TestValidateCandidate_RequiresActiveSameProjectEvidence(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FinalizeCandidate(other project): %v", err)
 		}
-		if err := ValidateCandidate(candidate); err != nil {
+		if err = ValidateCandidate(candidate); err != nil {
 			t.Fatalf("generic ValidateCandidate rejected internally valid candidate: %v", err)
 		}
 		service, err := NewService(Config{Mode: ModeEvaluate}, testProjectID, f.dependencies(&fakeServiceProposer{}))
@@ -1864,9 +1856,9 @@ func TestService_RejectsUntraceableOrMismatchedProposerMetadata(t *testing.T) {
 		f := newServiceFixture(t)
 		proposer := &fakeServiceProposer{candidateFn: func(
 			_ context.Context,
-			req ProposalRequest,
+			_ ProposalRequest,
 		) (Candidate, error) {
-			return testTamperedCandidate(req), nil
+			return testTamperedCandidate(), nil
 		}}
 		service, err := NewService(Config{Mode: ModeEvaluate}, testProjectID, f.dependencies(proposer))
 		if err != nil {
@@ -1887,9 +1879,9 @@ func TestService_RejectsUntraceableOrMismatchedProposerMetadata(t *testing.T) {
 		proposer := &fakeMetadataProposer{
 			fakeServiceProposer: &fakeServiceProposer{candidateFn: func(
 				_ context.Context,
-				req ProposalRequest,
+				_ ProposalRequest,
 			) (Candidate, error) {
-				return testTamperedCandidate(req), nil
+				return testTamperedCandidate(), nil
 			}},
 			metadata: ProposerMetadata{Model: "", PromptVersion: testPromptVersion},
 		}
@@ -1911,9 +1903,9 @@ func TestService_RejectsUntraceableOrMismatchedProposerMetadata(t *testing.T) {
 		proposer := &fakeMetadataProposer{
 			fakeServiceProposer: &fakeServiceProposer{candidateFn: func(
 				_ context.Context,
-				req ProposalRequest,
+				_ ProposalRequest,
 			) (Candidate, error) {
-				candidate := testTamperedCandidate(req)
+				candidate := testTamperedCandidate()
 				candidate.ProposerModel = "different-model"
 				return candidate, nil
 			}},
@@ -2242,7 +2234,7 @@ func TestFileVersionStore_LoadVersion(t *testing.T) {
 			t.Fatalf("versionContentSHA: %v", err)
 		}
 		version.ID = versionIDPrefix + version.ContentSHA256
-		if err := validateVersionObject(version); err != nil {
+		if err = validateVersionObject(version); err != nil {
 			t.Fatalf("validateVersionObject: %v", err)
 		}
 		data, err := json.Marshal(version)
@@ -2255,10 +2247,10 @@ func TestFileVersionStore_LoadVersion(t *testing.T) {
 			projectHash,
 			storeVersionsDirectoryName,
 		)
-		if err := os.MkdirAll(versionsDir, 0o700); err != nil {
+		if err = os.MkdirAll(versionsDir, 0o700); err != nil {
 			t.Fatalf("mkdir versions: %v", err)
 		}
-		if err := os.WriteFile(filepath.Join(versionsDir, version.ID+".json"), data, 0o600); err != nil {
+		if err = os.WriteFile(filepath.Join(versionsDir, version.ID+".json"), data, 0o600); err != nil {
 			t.Fatalf("write mismatched version: %v", err)
 		}
 		_, err = store.LoadVersion(context.Background(), projectHash, version.ID)
@@ -3456,7 +3448,8 @@ func TestService_ContextCancellation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewService: %v", err)
 		}
-		_, err = service.Propose(nil, f.draft())
+		var nilContext context.Context
+		_, err = service.Propose(nilContext, f.draft())
 		if !errors.Is(err, ErrInvalidConfig) {
 			t.Fatalf("Propose(nil) error = %v, want ErrInvalidConfig", err)
 		}
@@ -4169,7 +4162,7 @@ func TestGateRawReport_PersistsDecisionAndCreatesVersionOnlyOnPromote(t *testing
 		if !reflect.DeepEqual(store.savedVersion.Artifacts, wantArtifacts) {
 			t.Fatalf("version artifacts = %#v, want %#v", store.savedVersion.Artifacts, wantArtifacts)
 		}
-		if err := validateVersionObject(store.savedVersion); err != nil {
+		if err = validateVersionObject(store.savedVersion); err != nil {
 			t.Fatalf("saved version is invalid: %v", err)
 		}
 		wantEvents := []string{"load_raw", "save_report", "load_candidate", "save_version"}
@@ -4615,8 +4608,8 @@ func TestFinalConfirmation_ConcurrentSameKeyConvergesOnSingleReport(t *testing.T
 	for _, raw := range []RunnerReport{firstRaw, secondRaw} {
 		raw := raw
 		go func() {
-			report, err := service.ConfirmFinal(ctx, raw, expectedVersionID)
-			results <- result{report: report, err: err}
+			report, confirmErr := service.ConfirmFinal(ctx, raw, expectedVersionID)
+			results <- result{report: report, err: confirmErr}
 		}()
 	}
 	for i := 0; i < 2; i++ {
@@ -4811,7 +4804,8 @@ func TestGateRawReport_RespectsGuardsAndSanitizesErrors(t *testing.T) {
 	t.Run("nil context", func(t *testing.T) {
 		store := &gateServiceStore{loadRaw: report}
 		service := gateTestService(t, policyConfig, store, &fakeKillSwitch{}, &fakeServiceClock{now: now})
-		_, err := service.GateRawReport(nil, report.ContentSHA256)
+		var nilContext context.Context
+		_, err := service.GateRawReport(nilContext, report.ContentSHA256)
 		requireErrorIs(t, err, ErrInvalidConfig)
 		if len(store.events) != 0 {
 			t.Fatalf("nil context touched store: %v", store.events)
@@ -4981,7 +4975,8 @@ func TestConfirmFinal_RespectsGuardsAndSanitizesErrors(t *testing.T) {
 	t.Run("nil context", func(t *testing.T) {
 		store := &gateServiceStore{}
 		service := newService(t, store, &fakeKillSwitch{}, &fakeServiceClock{now: now})
-		_, err := service.ConfirmFinal(nil, report, expectedVersionID)
+		var nilContext context.Context
+		_, err := service.ConfirmFinal(nilContext, report, expectedVersionID)
 		requireErrorIs(t, err, ErrInvalidConfig)
 		if len(store.events) != 0 {
 			t.Fatalf("nil context touched store: %v", store.events)

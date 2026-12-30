@@ -1,3 +1,5 @@
+// Package experience provides bounded, project-scoped capture, persistence,
+// retrieval, and lifecycle management for L1 evolution.
 package experience
 
 import (

@@ -52,7 +52,7 @@ func (s *Service) CheckStale(ctx context.Context, versionID string) (StaleResult
 		return StaleResult{}, err
 	}
 	reasons := make(map[string]struct{})
-	if err := s.checkCandidateEvidenceFreshness(ctx, graph.candidate); err != nil {
+	if err = s.checkCandidateEvidenceFreshness(ctx, graph.candidate); err != nil {
 		if errors.Is(err, ErrStale) {
 			reasons[staleReasonEvidence] = struct{}{}
 		} else {
@@ -161,11 +161,11 @@ func (s *Service) loadFileStaleVersionGraph(
 	ctx context.Context,
 	store *FileVersionStore,
 	versionID string,
-) (validatedVersionGraph, error) {
-	if err := checkExecutionContext(ctx); err != nil {
+) (graph validatedVersionGraph, err error) {
+	if err = checkExecutionContext(ctx); err != nil {
 		return validatedVersionGraph{}, err
 	}
-	if _, err := store.projectDir(s.projectHash); err != nil {
+	if _, err = store.projectDir(s.projectHash); err != nil {
 		return validatedVersionGraph{}, mapVersionStoreError("open stale project", err)
 	}
 	project, err := store.openProjectRoot(s.projectHash, false)
@@ -175,7 +175,9 @@ func (s *Service) loadFileStaleVersionGraph(
 		}
 		return validatedVersionGraph{}, mapVersionStoreError("open stale project", err)
 	}
-	defer project.close()
+	defer func() {
+		err = mergeStoreCleanupError(err, project.close(), "close stale project directory")
+	}()
 
 	version, err := store.loadVersionFileAt(project, versionID)
 	if contextErr := checkExecutionContext(ctx); contextErr != nil {
@@ -184,7 +186,7 @@ func (s *Service) loadFileStaleVersionGraph(
 	if err != nil {
 		return validatedVersionGraph{}, mapVersionStoreError("load stale version", err)
 	}
-	graph, err := store.validateVersionGraphAt(
+	graph, err = store.validateVersionGraphAt(
 		project,
 		s.projectHash,
 		version,
@@ -258,7 +260,7 @@ func (s *Service) reconstructStaleVersionGraph(
 	if err != nil {
 		return validatedVersionGraph{}, mapVersionStoreError("load stale version", err)
 	}
-	if err := validateVersionObject(version); err != nil {
+	if err = validateVersionObject(version); err != nil {
 		return validatedVersionGraph{}, mapVersionStoreError("validate stale version", err)
 	}
 	if version.ProjectIDHash != s.projectHash || version.ID != versionID {
@@ -277,7 +279,7 @@ func (s *Service) reconstructStaleVersionGraph(
 	if err != nil {
 		return validatedVersionGraph{}, mapVersionStoreError("load stale candidate", err)
 	}
-	if err := ValidateCandidate(candidate); err != nil {
+	if err = ValidateCandidate(candidate); err != nil {
 		return validatedVersionGraph{}, mapVersionStoreError("validate stale candidate", err)
 	}
 	if candidate.ProjectIDHash != s.projectHash ||
@@ -305,7 +307,7 @@ func (s *Service) reconstructStaleVersionGraph(
 		return validatedVersionGraph{}, err
 	}
 	if version.ParentVersionID != storeBaseParentVersionID {
-		if _, err := s.reconstructStaleVersionGraph(
+		if _, err = s.reconstructStaleVersionGraph(
 			ctx,
 			versionLoader,
 			candidateLoader,

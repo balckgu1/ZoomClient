@@ -184,6 +184,9 @@ func loadCLIRuntimeSkills(dirs []string) *skills.SkillRegistry {
 	if err == nil && registry != nil {
 		return registry
 	}
-	empty, _ := skills.NewSkillRegistryMulti(nil)
+	empty, fallbackErr := skills.NewSkillRegistryMulti(nil)
+	if fallbackErr != nil || empty == nil {
+		return nil
+	}
 	return empty
 }

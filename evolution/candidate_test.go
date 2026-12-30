@@ -1031,7 +1031,7 @@ func TestFinalizeCandidate_CreatedAtCanonicalUTCAndRange(t *testing.T) {
 			}()
 			now = time.Now()
 		}()
-		if now.Round(0) == now {
+		if !now.Round(0).Equal(now) {
 			t.Skip("runtime time.Now did not provide a monotonic clock reading")
 		}
 		if now.Location() != time.UTC {
@@ -1155,7 +1155,7 @@ func TestFinalizeCandidate_CreatedAtCanonicalUTCAndRange(t *testing.T) {
 					finalized.CreatedAt.Nanosecond() != created.Nanosecond() {
 					t.Fatalf("CreatedAt = %#v, want %#v", finalized.CreatedAt, created)
 				}
-				if err := ValidateCandidate(finalized); err != nil {
+				if err = ValidateCandidate(finalized); err != nil {
 					t.Fatalf("ValidateCandidate(year %d): %v", created.Year(), err)
 				}
 

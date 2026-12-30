@@ -487,7 +487,7 @@ func TestRuntimeSnapshot_NewLoaderUsesPublishedVersion(t *testing.T) {
 	if toolIndex < 0 || guidanceIndex < 0 || safetyIndex < 0 {
 		t.Fatalf("prompt missing required sections:\n%s", built)
 	}
-	if !(toolIndex < guidanceIndex && guidanceIndex < safetyIndex) {
+	if toolIndex >= guidanceIndex || guidanceIndex >= safetyIndex {
 		t.Fatalf(
 			"prompt guidance order tool=%d guidance=%d safety=%d, want tool < guidance < safety",
 			toolIndex,
@@ -703,7 +703,6 @@ func TestRuntimeSnapshot_NoTrustedRunnerKeepsPromoteOff(t *testing.T) {
 	policy := evolution.GatePolicy{}
 	report := f.runnerReport(
 		t,
-		"untrusted-runner",
 		evolution.ReportPromotion,
 		"",
 		"cand_"+candidateSHA,
@@ -1739,7 +1738,7 @@ func (f *evolutionAdapterTestFixture) publishVersion(
 	if err != nil {
 		t.Fatalf("FinalizeCandidate(%s): %v", label, err)
 	}
-	if err := store.SaveCandidate(f.ctx, f.projectHash, candidate); err != nil {
+	if err = store.SaveCandidate(f.ctx, f.projectHash, candidate); err != nil {
 		t.Fatalf("SaveCandidate(%s): %v", label, err)
 	}
 
@@ -1760,7 +1759,6 @@ func (f *evolutionAdapterTestFixture) publishVersion(
 
 	promotionRaw := f.runnerReport(
 		t,
-		label,
 		evolution.ReportPromotion,
 		"",
 		candidate.ID,
@@ -1792,7 +1790,6 @@ func (f *evolutionAdapterTestFixture) publishVersion(
 
 	finalRaw := f.runnerReport(
 		t,
-		label,
 		evolution.ReportFinal,
 		gateResult.VersionID,
 		candidate.ID,
@@ -1835,7 +1832,6 @@ func (f *evolutionAdapterTestFixture) publishVersion(
 
 func (f *evolutionAdapterTestFixture) runnerReport(
 	t *testing.T,
-	label string,
 	kind evolution.ReportKind,
 	targetVersionID,
 	candidateID,

@@ -100,12 +100,12 @@ func main() {
 // runEvolutionCLI is the testable CLI seam. It always writes exactly one
 // compact JSON envelope plus a trailing newline to stdout, keeps stderr empty,
 // and maps all failures to fixed codes/messages and exit codes.
-func runEvolutionCLI(args []string, stdin io.Reader, stdout, stderr io.Writer, deps evolutionCLIDeps) int {
+func runEvolutionCLI(args []string, stdin io.Reader, stdout, _ io.Writer, deps evolutionCLIDeps) int {
 	if stdout == nil {
 		stdout = io.Discard
 	}
 	if len(args) > 0 && args[0] == "evolve" {
-		return runEvolveCLI(args, stdin, stdout, stderr, evolveCLIDeps{
+		return runEvolveCLI(args, stdin, stdout, evolveCLIDeps{
 			WorkspaceDir: deps.WorkspaceDir,
 			Now:          deps.Now,
 		})
@@ -214,8 +214,11 @@ func writeCLIFailure(w io.Writer, command string, failure cliFailure) int {
 		Command: command,
 		Error:   cliErrorBody{Code: failure.code, Message: failure.message},
 	}
-	_ = writeCLIEnvelope(w, env)
-	return normalizeCLIExit(failure.exit)
+	exit := normalizeCLIExit(failure.exit)
+	if writeErr := writeCLIEnvelope(w, env); writeErr != nil {
+		return exit
+	}
+	return exit
 }
 
 // normalizeCLIExit keeps every CLI return path inside the DATA_CONTRACTS 7.2

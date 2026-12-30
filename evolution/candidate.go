@@ -215,7 +215,7 @@ func normalizeCandidateBase(raw Candidate) (Candidate, error) {
 	if !isLowerHexSHA256(raw.ProposalRequestSHA256) {
 		return Candidate{}, invalidCandidate("proposal request hash")
 	}
-	if err := raw.CandidateFingerprint.Validate(); err != nil {
+	if err = raw.CandidateFingerprint.Validate(); err != nil {
 		return Candidate{}, err
 	}
 	evidenceIDs, err := normalizeEvidenceIDs(raw.EvidenceIDs)

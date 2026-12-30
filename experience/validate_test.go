@@ -446,20 +446,19 @@ func TestSanitizer_RemovesForbiddenFieldsAndRejectsSecrets(t *testing.T) {
 			{
 				name: "outcome hidden_tests",
 				mutate: func(m map[string]any) {
-					m["outcome"].(map[string]any)["hidden_tests"] = "FORBIDDEN_MARKER_HIDDEN"
+					testJSONObject(m["outcome"])["hidden_tests"] = "FORBIDDEN_MARKER_HIDDEN"
 				},
 			},
 			{
 				name: "tool step output",
 				mutate: func(m map[string]any) {
-					steps := m["tool_steps"].([]any)
-					steps[0].(map[string]any)["output"] = "FORBIDDEN_MARKER_STDOUT"
+					testJSONFirstObject(m["tool_steps"])["output"] = "FORBIDDEN_MARKER_STDOUT"
 				},
 			},
 			{
 				name: "lesson reasoning",
 				mutate: func(m map[string]any) {
-					m["lesson"].(map[string]any)["reasoning"] = "FORBIDDEN_MARKER_LESSON"
+					testJSONObject(m["lesson"])["reasoning"] = "FORBIDDEN_MARKER_LESSON"
 				},
 			},
 		}
@@ -906,19 +905,19 @@ func TestStrictJSON_RejectsUnknownAndTrailingData(t *testing.T) {
 			{
 				name: "outcome level",
 				mutate: func(m map[string]any) {
-					m["outcome"].(map[string]any)["unexpected"] = "STRICT_UNKNOWN_MARKER"
+					testJSONObject(m["outcome"])["unexpected"] = "STRICT_UNKNOWN_MARKER"
 				},
 			},
 			{
 				name: "tool step level",
 				mutate: func(m map[string]any) {
-					m["tool_steps"].([]any)[0].(map[string]any)["unexpected"] = "STRICT_UNKNOWN_MARKER"
+					testJSONFirstObject(m["tool_steps"])["unexpected"] = "STRICT_UNKNOWN_MARKER"
 				},
 			},
 			{
 				name: "lesson level",
 				mutate: func(m map[string]any) {
-					m["lesson"].(map[string]any)["unexpected"] = "STRICT_UNKNOWN_MARKER"
+					testJSONObject(m["lesson"])["unexpected"] = "STRICT_UNKNOWN_MARKER"
 				},
 			},
 		}
@@ -997,13 +996,13 @@ func TestStrictJSON_RejectsUnknownAndTrailingData(t *testing.T) {
 
 		payloadMap := map[string]any{}
 		requireNoError(t, json.Unmarshal(eventBytes, &payloadMap))
-		payloadMap["payload"].(map[string]any)["unexpected"] = "STRICT_UNKNOWN_MARKER"
+		testJSONObject(payloadMap["payload"])["unexpected"] = "STRICT_UNKNOWN_MARKER"
 		_, err = DecodeEvent(marshalJSON(t, payloadMap))
 		requireErrIs(t, err, ErrCorruptStore)
 
 		recordUnknownMap := map[string]any{}
 		requireNoError(t, json.Unmarshal(eventBytes, &recordUnknownMap))
-		recordUnknownMap["payload"].(map[string]any)["record"].(map[string]any)["unexpected"] = "STRICT_UNKNOWN_MARKER"
+		testJSONObject(testJSONObject(recordUnknownMap["payload"])["record"])["unexpected"] = "STRICT_UNKNOWN_MARKER"
 		_, err = DecodeEvent(marshalJSON(t, recordUnknownMap))
 		requireErrIs(t, err, ErrCorruptStore)
 

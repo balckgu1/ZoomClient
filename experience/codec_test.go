@@ -104,6 +104,22 @@ func jsonMap(t *testing.T, data []byte) map[string]any {
 	return m
 }
 
+func testJSONObject(value any) map[string]any {
+	object, ok := value.(map[string]any)
+	if !ok {
+		return map[string]any{}
+	}
+	return object
+}
+
+func testJSONFirstObject(value any) map[string]any {
+	values, ok := value.([]any)
+	if !ok || len(values) == 0 {
+		return map[string]any{}
+	}
+	return testJSONObject(values[0])
+}
+
 func validatedRecord(t *testing.T) Record {
 	t.Helper()
 	_, rec, err := ValidateCaptureInput(testConfig(), fixedNow, &fixedIDGen{}, allowAllScanner{}, validInput())
@@ -264,19 +280,19 @@ func TestStrictJSON_RejectsFutureSchemaAndMissingStructure(t *testing.T) {
 		{
 			name: "missing source.model",
 			mutate: func(m map[string]any) {
-				delete(m["source"].(map[string]any), "model")
+				delete(testJSONObject(m["source"]), "model")
 			},
 		},
 		{
 			name: "missing outcome.verifier_version",
 			mutate: func(m map[string]any) {
-				delete(m["outcome"].(map[string]any), "verifier_version")
+				delete(testJSONObject(m["outcome"]), "verifier_version")
 			},
 		},
 		{
 			name: "missing tool_steps error_code",
 			mutate: func(m map[string]any) {
-				delete(m["tool_steps"].([]any)[0].(map[string]any), "error_code")
+				delete(testJSONFirstObject(m["tool_steps"]), "error_code")
 			},
 		},
 		{
@@ -294,19 +310,19 @@ func TestStrictJSON_RejectsFutureSchemaAndMissingStructure(t *testing.T) {
 		{
 			name: "negative message_start",
 			mutate: func(m map[string]any) {
-				m["source"].(map[string]any)["message_start"] = -1
+				testJSONObject(m["source"])["message_start"] = -1
 			},
 		},
 		{
 			name: "unknown outcome status",
 			mutate: func(m map[string]any) {
-				m["outcome"].(map[string]any)["status"] = "passed"
+				testJSONObject(m["outcome"])["status"] = "passed"
 			},
 		},
 		{
 			name: "malformed evidence hash",
 			mutate: func(m map[string]any) {
-				m["outcome"].(map[string]any)["evidence_sha256"] = "not-hex"
+				testJSONObject(m["outcome"])["evidence_sha256"] = "not-hex"
 			},
 		},
 		{
@@ -372,7 +388,7 @@ func TestStrictJSON_RejectsFutureSchemaAndMissingStructure(t *testing.T) {
 		{
 			name: "recorded payload missing record",
 			mutate: func(m map[string]any) {
-				delete(m["payload"].(map[string]any), "record")
+				delete(testJSONObject(m["payload"]), "record")
 			},
 		},
 		{
@@ -384,13 +400,13 @@ func TestStrictJSON_RejectsFutureSchemaAndMissingStructure(t *testing.T) {
 		{
 			name: "recorded payload carries retired field",
 			mutate: func(m map[string]any) {
-				m["payload"].(map[string]any)["record_id"] = "exp_00000000000000000000000000000000"
+				testJSONObject(m["payload"])["record_id"] = "exp_00000000000000000000000000000000"
 			},
 		},
 		{
 			name: "record id mismatch with event id",
 			mutate: func(m map[string]any) {
-				m["payload"].(map[string]any)["record"].(map[string]any)["id"] = "exp_00000000000000000000000000000000"
+				testJSONObject(testJSONObject(m["payload"])["record"])["id"] = "exp_00000000000000000000000000000000"
 			},
 		},
 		{
@@ -408,7 +424,7 @@ func TestStrictJSON_RejectsFutureSchemaAndMissingStructure(t *testing.T) {
 		{
 			name: "record content tampered in event",
 			mutate: func(m map[string]any) {
-				m["payload"].(map[string]any)["record"].(map[string]any)["task_summary"] = "Tampered"
+				testJSONObject(testJSONObject(m["payload"])["record"])["task_summary"] = "Tampered"
 			},
 		},
 		{
@@ -450,17 +466,17 @@ func TestStrictJSON_RejectsFutureSchemaAndMissingStructure(t *testing.T) {
 		}
 
 		m := jsonMap(t, retiredBytes)
-		delete(m["payload"].(map[string]any), "actor")
+		delete(testJSONObject(m["payload"]), "actor")
 		_, err = DecodeEvent(marshalJSON(t, m))
 		requireErrIs(t, err, ErrCorruptStore)
 
 		m = jsonMap(t, retiredBytes)
-		m["payload"].(map[string]any)["reason_code"] = "mystery"
+		testJSONObject(m["payload"])["reason_code"] = "mystery"
 		_, err = DecodeEvent(marshalJSON(t, m))
 		requireErrIs(t, err, ErrCorruptStore)
 
 		m = jsonMap(t, retiredBytes)
-		m["payload"].(map[string]any)["record_id"] = "not-a-record-id"
+		testJSONObject(m["payload"])["record_id"] = "not-a-record-id"
 		_, err = DecodeEvent(marshalJSON(t, m))
 		requireErrIs(t, err, ErrCorruptStore)
 	})
@@ -483,17 +499,17 @@ func TestStrictJSON_RejectsFutureSchemaAndMissingStructure(t *testing.T) {
 		}
 
 		m := jsonMap(t, supersededBytes)
-		m["payload"].(map[string]any)["replacement"].(map[string]any)["task_summary"] = "Tampered"
+		testJSONObject(testJSONObject(m["payload"])["replacement"])["task_summary"] = "Tampered"
 		_, err = DecodeEvent(marshalJSON(t, m))
 		requireErrIs(t, err, ErrCorruptStore)
 
 		m = jsonMap(t, supersededBytes)
-		delete(m["payload"].(map[string]any), "replacement")
+		delete(testJSONObject(m["payload"]), "replacement")
 		_, err = DecodeEvent(marshalJSON(t, m))
 		requireErrIs(t, err, ErrCorruptStore)
 
 		m = jsonMap(t, supersededBytes)
-		m["payload"].(map[string]any)["old_record_sha256"] = "bad"
+		testJSONObject(m["payload"])["old_record_sha256"] = "bad"
 		_, err = DecodeEvent(marshalJSON(t, m))
 		requireErrIs(t, err, ErrCorruptStore)
 	})
@@ -505,7 +521,7 @@ func TestStrictJSON_RejectsFutureSchemaAndMissingStructure(t *testing.T) {
 		for _, key := range []string{"task_class", "task_summary", "session_id", "model", "outcome", "message_start", "message_end"} {
 			m := captureInputMap(t, validInput())
 			delete(m, key)
-			_, err := DecodeCaptureInput(marshalJSON(t, m))
+			_, err = DecodeCaptureInput(marshalJSON(t, m))
 			if !errors.Is(err, ErrInvalidCapture) {
 				t.Fatalf("deleting %q: error = %v, want ErrInvalidCapture", key, err)
 			}
@@ -513,15 +529,15 @@ func TestStrictJSON_RejectsFutureSchemaAndMissingStructure(t *testing.T) {
 
 		for _, key := range []string{"status", "source", "evidence"} {
 			m := captureInputMap(t, validInput())
-			delete(m["outcome"].(map[string]any), key)
-			_, err := DecodeCaptureInput(marshalJSON(t, m))
+			delete(testJSONObject(m["outcome"]), key)
+			_, err = DecodeCaptureInput(marshalJSON(t, m))
 			if !errors.Is(err, ErrInvalidCapture) {
 				t.Fatalf("deleting outcome.%q: error = %v, want ErrInvalidCapture", key, err)
 			}
 		}
 
 		m := captureInputMap(t, validInput())
-		out := m["outcome"].(map[string]any)
+		out := testJSONObject(m["outcome"])
 		out["source"] = "verifier"
 		out["verifier_id"] = "verifier-1"
 		out["verifier_version"] = ""
@@ -535,7 +551,7 @@ func TestStrictJSON_RejectsFutureSchemaAndMissingStructure(t *testing.T) {
 		}
 
 		m = captureInputMap(t, validInput())
-		out = m["outcome"].(map[string]any)
+		out = testJSONObject(m["outcome"])
 		out["source"] = "verifier"
 		out["verifier_id"] = "verifier-1"
 		out["verifier_version"] = ""
@@ -553,7 +569,7 @@ func TestStrictJSON_RejectsFutureSchemaAndMissingStructure(t *testing.T) {
 
 		// Human outcomes do not require verifier field keys.
 		m = captureInputMap(t, validInput())
-		out = m["outcome"].(map[string]any)
+		out = testJSONObject(m["outcome"])
 		delete(out, "verifier_id")
 		delete(out, "verifier_version")
 		_, err = DecodeCaptureInput(marshalJSON(t, m))

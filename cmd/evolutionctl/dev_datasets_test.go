@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"zoomClient/evolution"
 )
@@ -50,8 +51,6 @@ func TestDevDatasetSourceLoadsCanonicalSnapshot(t *testing.T) {
 	devDatasetTestWriteManifest(
 		t,
 		root,
-		devDatasetTestID,
-		devDatasetTestVersion,
 		data,
 	)
 
@@ -110,8 +109,6 @@ func TestDevDatasetSourceLoadsCanonicalSnapshot(t *testing.T) {
 	devDatasetTestWriteManifest(
 		t,
 		root,
-		devDatasetTestID,
-		devDatasetTestVersion,
 		reorderedData,
 	)
 	reloaded, err := source.LoadDevDataset(
@@ -158,7 +155,10 @@ func TestDevDatasetSourceRejectsInvalidManifestReferences(t *testing.T) {
 			manifest["case_count"] = 1
 		},
 		"duplicate case id": func(manifest map[string]any) {
-			cases := manifest["cases"].([]map[string]any)
+			cases, ok := manifest["cases"].([]map[string]any)
+			if !ok || len(cases) < 2 {
+				panic("dev dataset test manifest must contain two cases")
+			}
 			cases[1]["case_id"] = cases[0]["case_id"]
 		},
 		"zero cases": func(manifest map[string]any) {
@@ -179,8 +179,6 @@ func TestDevDatasetSourceRejectsInvalidManifestReferences(t *testing.T) {
 			devDatasetTestWriteManifest(
 				t,
 				root,
-				devDatasetTestID,
-				devDatasetTestVersion,
 				data,
 			)
 
@@ -266,8 +264,6 @@ func TestDevDatasetSourceRejectsSymlinkAndNonRegularPaths(t *testing.T) {
 		devDatasetTestWriteManifest(
 			t,
 			externalRoot,
-			devDatasetTestID,
-			devDatasetTestVersion,
 			devDatasetTestDefaultJSON(t),
 		)
 		externalVersion := filepath.Join(
@@ -300,11 +296,7 @@ func TestDevDatasetSourceRejectsSymlinkAndNonRegularPaths(t *testing.T) {
 	t.Run("symlinked manifest", func(t *testing.T) {
 		root := t.TempDir()
 		versionDir := filepath.Dir(
-			devDatasetTestManifestPath(
-				root,
-				devDatasetTestID,
-				devDatasetTestVersion,
-			),
+			devDatasetTestManifestPath(root),
 		)
 		if err := os.MkdirAll(versionDir, 0o700); err != nil {
 			t.Fatalf("mkdir version dir: %v", err)
@@ -338,11 +330,7 @@ func TestDevDatasetSourceRejectsSymlinkAndNonRegularPaths(t *testing.T) {
 
 	t.Run("non-regular manifest directory", func(t *testing.T) {
 		root := t.TempDir()
-		manifestPath := devDatasetTestManifestPath(
-			root,
-			devDatasetTestID,
-			devDatasetTestVersion,
-		)
+		manifestPath := devDatasetTestManifestPath(root)
 		if err := os.MkdirAll(manifestPath, 0o700); err != nil {
 			t.Fatalf("mkdir manifest directory: %v", err)
 		}
@@ -391,7 +379,10 @@ func TestDevDatasetSourceRejectsMalformedAndOversizeJSON(t *testing.T) {
 			name: "unknown case field",
 			data: func() []byte {
 				manifest := devDatasetTestDefaultManifest()
-				cases := manifest["cases"].([]map[string]any)
+				cases, ok := manifest["cases"].([]map[string]any)
+				if !ok || len(cases) == 0 {
+					t.Fatal("default dev dataset manifest has no cases")
+				}
 				cases[0]["verifier_source"] = "private"
 				return devDatasetTestMarshal(t, manifest)
 			}(),
@@ -441,8 +432,6 @@ func TestDevDatasetSourceRejectsMalformedAndOversizeJSON(t *testing.T) {
 			devDatasetTestWriteManifest(
 				t,
 				root,
-				devDatasetTestID,
-				devDatasetTestVersion,
 				testCase.data,
 			)
 			_, err := newDevDatasetSource(root).LoadDevDataset(
@@ -612,8 +601,6 @@ func TestDevDatasetSourceRejectsUnsafePublicContent(t *testing.T) {
 			devDatasetTestWriteManifest(
 				t,
 				root,
-				devDatasetTestID,
-				devDatasetTestVersion,
 				devDatasetTestMarshal(t, manifest),
 			)
 			_, err := newDevDatasetSource(root).LoadDevDataset(
@@ -655,11 +642,7 @@ func TestDevDatasetSourceReturnsFixedNotFound(t *testing.T) {
 	t.Run("missing manifest", func(t *testing.T) {
 		root := t.TempDir()
 		versionDir := filepath.Dir(
-			devDatasetTestManifestPath(
-				root,
-				devDatasetTestID,
-				devDatasetTestVersion,
-			),
+			devDatasetTestManifestPath(root),
 		)
 		if err := os.MkdirAll(versionDir, 0o700); err != nil {
 			t.Fatalf("mkdir version dir: %v", err)
@@ -690,8 +673,9 @@ func TestDevDatasetSourceHonorsContext(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled error = %v, want context.Canceled", err)
 	}
+	var nilContext context.Context
 	_, err = newDevDatasetSource(root).LoadDevDataset(
-		nil,
+		nilContext,
 		devDatasetTestID,
 		devDatasetTestVersion,
 	)
@@ -751,7 +735,11 @@ func devDatasetTestManifest(
 }
 
 func devDatasetTestFirstCase(manifest map[string]any) map[string]any {
-	return manifest["cases"].([]map[string]any)[0]
+	cases, ok := manifest["cases"].([]map[string]any)
+	if !ok || len(cases) == 0 {
+		panic("dev dataset test manifest has no cases")
+	}
+	return cases[0]
 }
 
 func devDatasetTestMarshal(
@@ -771,13 +759,13 @@ func devDatasetTestDefaultJSON(t *testing.T) []byte {
 	return devDatasetTestMarshal(t, devDatasetTestDefaultManifest())
 }
 
-func devDatasetTestManifestPath(root, id, version string) string {
+func devDatasetTestManifestPath(root string) string {
 	return filepath.Join(
 		root,
 		"controlled-evolution",
 		"datasets",
-		id,
-		version,
+		devDatasetTestID,
+		devDatasetTestVersion,
 		"manifest.json",
 	)
 }
@@ -785,19 +773,16 @@ func devDatasetTestManifestPath(root, id, version string) string {
 func devDatasetTestWriteManifest(
 	t *testing.T,
 	root string,
-	id string,
-	version string,
 	data []byte,
-) string {
+) {
 	t.Helper()
-	path := devDatasetTestManifestPath(root, id, version)
+	path := devDatasetTestManifestPath(root)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatalf("mkdir manifest dir: %v", err)
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatalf("write manifest: %v", err)
 	}
-	return path
 }
 
 func devDatasetTestAssertFixed(
@@ -843,14 +828,19 @@ func devDatasetTestDirectoryLink(
 	t.Helper()
 	if err := os.Symlink(target, link); err == nil {
 		t.Cleanup(func() {
-			_ = os.Remove(link)
+			if removeErr := os.Remove(link); removeErr != nil {
+				t.Errorf("remove directory link %q: %v", link, removeErr)
+			}
 		})
 		return
 	} else if runtime.GOOS != "windows" {
 		t.Fatalf("create symlink: %v", err)
 	}
 
-	output, err := exec.Command(
+	linkCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(
+		linkCtx,
 		"cmd.exe",
 		"/d",
 		"/c",
@@ -867,6 +857,8 @@ func devDatasetTestDirectoryLink(
 		)
 	}
 	t.Cleanup(func() {
-		_ = os.Remove(link)
+		if removeErr := os.Remove(link); removeErr != nil {
+			t.Errorf("remove directory link %q: %v", link, removeErr)
+		}
 	})
 }

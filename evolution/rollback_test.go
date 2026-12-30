@@ -54,8 +54,8 @@ func (s *rollbackTestStore) Active(
 		if err := checkExecutionContext(ctx); err != nil {
 			return ActiveManifest{}, err
 		}
-		s.staleStore.activeCalls++
-		return s.activeFn(ctx, projectHash, s.staleStore.activeCalls)
+		s.activeCalls++
+		return s.activeFn(ctx, projectHash, s.activeCalls)
 	}
 	return s.staleStore.Active(ctx, projectHash)
 }
@@ -68,12 +68,12 @@ func (s *rollbackTestStore) LoadVersion(
 		if err := checkExecutionContext(ctx); err != nil {
 			return Version{}, err
 		}
-		s.staleStore.loadVersionCalls++
+		s.loadVersionCalls++
 		return s.loadVersionFn(
 			ctx,
 			projectHash,
 			versionID,
-			s.staleStore.loadVersionCalls,
+			s.loadVersionCalls,
 		)
 	}
 	return s.staleStore.LoadVersion(ctx, projectHash, versionID)
@@ -119,8 +119,8 @@ func (s *rollbackTestStore) Rollback(
 	if s.rollbackErr != nil {
 		return ActiveManifest{}, s.rollbackErr
 	}
-	s.staleStore.active = s.rollbackResult
-	s.staleStore.activeErr = nil
+	s.active = s.rollbackResult
+	s.activeErr = nil
 	return s.rollbackResult, nil
 }
 
@@ -483,7 +483,7 @@ func TestRollback_PublishesChildAndRollsBackRealFileStore(t *testing.T) {
 	requireFreshStale(t, service, ctx, v1.version.ID)
 
 	flagPath := filepath.Join(dataRoot, killSwitchTestFlagName)
-	if err := os.WriteFile(flagPath, []byte("active"), 0o600); err != nil {
+	if err = os.WriteFile(flagPath, []byte("active"), 0o600); err != nil {
 		t.Fatalf("write kill switch: %v", err)
 	}
 
@@ -644,7 +644,7 @@ func TestKillSwitch_RealExperienceAllowsRecoveryRollbackAndStatus(t *testing.T) 
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	if _, err := service.Publish(
+	if _, err = service.Publish(
 		ctx,
 		target.version.ID,
 		storeBaseParentVersionID,
@@ -670,7 +670,7 @@ func TestKillSwitch_RealExperienceAllowsRecoveryRollbackAndStatus(t *testing.T) 
 	}
 
 	flagPath := filepath.Join(dataRoot, killSwitchTestFlagName)
-	if err := os.WriteFile(flagPath, []byte("active"), 0o600); err != nil {
+	if err = os.WriteFile(flagPath, []byte("active"), 0o600); err != nil {
 		t.Fatalf("write kill switch: %v", err)
 	}
 	blocked, err := expService.Get(ctx, testProjectID, []string{record.ID})
@@ -777,9 +777,10 @@ func TestRollback_GuardsAndApprovalBoundaries(t *testing.T) {
 		graph := newStaleGraph(t, f, storeBaseParentVersionID)
 		store, service := newRollbackTestHarness(t, f, graph)
 		before := store.active
+		var nilContext context.Context
 
 		_, err := service.Rollback(
-			nil,
+			nilContext,
 			before.ActiveVersionID,
 			graph.version.ID,
 		)
@@ -1856,7 +1857,7 @@ func TestRollback_FileStoreRejectsArtifactAndParentCorruption(t *testing.T) {
 			storeArtifactsDirectoryName,
 			v1.candidate.Artifacts[0].SHA256+".data",
 		)
-		if err := os.WriteFile(artifactPath, []byte("corrupt-artifact"), 0o600); err != nil {
+		if err = os.WriteFile(artifactPath, []byte("corrupt-artifact"), 0o600); err != nil {
 			t.Fatalf("corrupt artifact: %v", err)
 		}
 
@@ -1926,7 +1927,7 @@ func TestRollback_FileStoreRejectsArtifactAndParentCorruption(t *testing.T) {
 			storeReportsDirectoryName,
 			v1.version.PromotionReportID+".json",
 		)
-		if err := os.WriteFile(promotionPath, []byte("{}"), 0o600); err != nil {
+		if err = os.WriteFile(promotionPath, []byte("{}"), 0o600); err != nil {
 			t.Fatalf("corrupt parent report: %v", err)
 		}
 
@@ -2081,7 +2082,7 @@ func TestRollback_ContextCancellation(t *testing.T) {
 		) ([]EvaluationReport, error) {
 			if filter.Kind == ReportPromotion {
 				cancel()
-				return store.staleStore.findReportsResult, nil
+				return store.findReportsResult, nil
 			}
 			return store.staleStore.FindReports(ctx, f.projectHash, filter)
 		}
@@ -2111,7 +2112,7 @@ func TestRollback_ContextCancellation(t *testing.T) {
 		) ([]EvaluationReport, error) {
 			if filter.Kind == ReportFinal {
 				cancel()
-				return store.staleStore.findReportsResult, nil
+				return store.findReportsResult, nil
 			}
 			return store.staleStore.FindReports(ctx, f.projectHash, filter)
 		}

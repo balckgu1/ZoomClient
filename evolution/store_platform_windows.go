@@ -32,7 +32,7 @@ var (
 // ReplaceIfExists), so an existing active.json is replaced atomically. The
 // temporary file is flushed before that rename. FlushFileBuffers on the
 // anchored directory handle is a best-effort directory durability barrier.
-func syncDirectoryFile(file *os.File) error {
+func syncDirectoryFile(file *os.File) (err error) {
 	heldInfo, err := file.Stat()
 	if err != nil {
 		return fmt.Errorf("stat anchored directory: %w", err)
@@ -55,10 +55,17 @@ func syncDirectoryFile(file *os.File) error {
 	}
 	reopened := os.NewFile(uintptr(handle), file.Name())
 	if reopened == nil {
-		_ = syscall.CloseHandle(handle)
-		return fmt.Errorf("reopen anchored directory: invalid handle")
+		operationErr := fmt.Errorf("reopen anchored directory: invalid handle")
+		if closeErr := syscall.CloseHandle(handle); closeErr != nil {
+			return errors.Join(operationErr, closeErr)
+		}
+		return operationErr
 	}
-	defer reopened.Close()
+	defer func() {
+		if closeErr := reopened.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("close reopened directory: %w", closeErr)
+		}
+	}()
 	reopenedInfo, err := reopened.Stat()
 	if err != nil {
 		return fmt.Errorf("stat reopened directory: %w", err)
@@ -67,7 +74,7 @@ func syncDirectoryFile(file *os.File) error {
 		!os.SameFile(heldInfo, reopenedInfo) {
 		return fmt.Errorf("reopened directory identity changed")
 	}
-	if err := syscall.FlushFileBuffers(handle); err != nil {
+	if err = syscall.FlushFileBuffers(handle); err != nil {
 		return fmt.Errorf("flush anchored directory: %w", err)
 	}
 	return nil
@@ -78,7 +85,7 @@ func acquirePlatformProjectLock(*storeDir) (*os.File, error) {
 	// marker file is reopened below without FILE_SHARE_DELETE, so its held
 	// handle is the project-scoped authority and prevents path replacement for
 	// the full mutation.
-	return nil, nil
+	return nil, nil //nolint:nilnil // Windows uses the secured lock file itself as authority.
 }
 
 func securePlatformLockFile(file *os.File, afterLockHeld func() error) (*os.File, error) {
@@ -88,30 +95,51 @@ func securePlatformLockFile(file *os.File, afterLockHeld func() error) (*os.File
 	name := file.Name()
 	handle, err := reopenWithoutDeleteSharing(file)
 	if err != nil {
-		_ = file.Close()
-		return nil, storeIO("reopen lock without delete sharing")
+		return nil, mergeStoreCleanupError(
+			storeIO("reopen lock without delete sharing"),
+			file.Close(),
+			"close original lock file",
+		)
 	}
-	if err := file.Close(); err != nil {
-		_ = syscall.CloseHandle(handle)
-		return nil, storeIO("close original lock handle")
+	if closeErr := file.Close(); closeErr != nil {
+		return nil, mergeStoreCleanupError(
+			storeIO("close original lock handle"),
+			syscall.CloseHandle(handle),
+			"close reopened lock handle",
+		)
 	}
 	secured := os.NewFile(uintptr(handle), name)
 	if secured == nil {
-		_ = syscall.CloseHandle(handle)
-		return nil, storeIO("secure lock handle")
+		return nil, mergeStoreCleanupError(
+			storeIO("secure lock handle"),
+			syscall.CloseHandle(handle),
+			"close invalid lock handle",
+		)
 	}
-	if err := lockFileExclusive(secured); err != nil {
-		_ = secured.Close()
-		if isPlatformLockViolation(err) {
-			return nil, storeBusy("lock held")
+	if lockErr := lockFileExclusive(secured); lockErr != nil {
+		operationErr := storeIO("lock store file")
+		if isPlatformLockViolation(lockErr) {
+			operationErr = storeBusy("lock held")
 		}
-		return nil, storeIO("lock store file")
+		return nil, mergeStoreCleanupError(
+			operationErr,
+			secured.Close(),
+			"close secured lock file",
+		)
 	}
 	if afterLockHeld != nil {
-		if err := afterLockHeld(); err != nil {
-			_ = unlockFileExclusive(secured)
-			_ = secured.Close()
-			return nil, storeIO("run after platform lock held hook")
+		if hookErr := afterLockHeld(); hookErr != nil {
+			operationErr := storeIO("run after platform lock held hook")
+			operationErr = mergeStoreCleanupError(
+				operationErr,
+				unlockFileExclusive(secured),
+				"unlock secured lock file",
+			)
+			return nil, mergeStoreCleanupError(
+				operationErr,
+				secured.Close(),
+				"close secured lock file",
+			)
 		}
 	}
 	return secured, nil
@@ -139,7 +167,7 @@ func reopenWithoutDeleteSharing(file *os.File) (syscall.Handle, error) {
 	if r1 != 0 && r1 != ^uintptr(0) {
 		return syscall.Handle(r1), nil
 	}
-	if callErr != nil && callErr != syscall.Errno(0) {
+	if callErr != nil && !errors.Is(callErr, syscall.Errno(0)) {
 		return syscall.InvalidHandle, callErr
 	}
 	return syscall.InvalidHandle, syscall.EINVAL
@@ -158,7 +186,7 @@ func lockFileExclusive(file *os.File) error {
 	if r1 != 0 {
 		return nil
 	}
-	if callErr != nil && callErr != syscall.Errno(0) {
+	if callErr != nil && !errors.Is(callErr, syscall.Errno(0)) {
 		return callErr
 	}
 	return syscall.EINVAL
@@ -176,7 +204,7 @@ func unlockFileExclusive(file *os.File) error {
 	if r1 != 0 {
 		return nil
 	}
-	if callErr != nil && callErr != syscall.Errno(0) {
+	if callErr != nil && !errors.Is(callErr, syscall.Errno(0)) {
 		return callErr
 	}
 	return syscall.EINVAL

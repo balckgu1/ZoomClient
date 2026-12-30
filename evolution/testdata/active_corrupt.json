@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "project_id_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "generation": 1,
+  "active_version_id": "ver_2222222222222222222222222222222222222222222222222222222222222222",
+  "previous_good_version_id": "",
+  "dependencies": {
+    "base": {
+      "base_prompt_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "base_skills_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "tool_schema_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "permission_policy_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "model_identity_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "runtime_schema_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+    },
+    "dev_dataset_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+    "promo_dataset_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "final_dataset_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policy_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "promotion_report_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "final_report_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "updated_at": "2026-12-28T08:00:00Z",
+  "content_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+}

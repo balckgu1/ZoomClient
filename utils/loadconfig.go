@@ -21,6 +21,8 @@ type Config struct {
 	Permission    PermissionConfig    `mapstructure:"permission"`
 	Tools         ToolsConfig         `mapstructure:"tools"`
 	WebSearch     WebSearchConfig     `mapstructure:"websearch"`
+	Experience    ExperienceConfig    `mapstructure:"experience"`
+	Evolution     EvolutionConfig     `mapstructure:"evolution"`
 	Observability ObservabilityConfig `mapstructure:"observability"`
 }
 
@@ -66,6 +68,34 @@ func (c SkillsConfig) ResolveDirs() []string {
 type MemoryConfig struct {
 	Dir               string `mapstructure:"dir"`
 	AutoExtractOnTurn bool   `mapstructure:"autoExtractOnTurn"` // 每轮对话结束后后台增量抽取记忆，默认开启
+}
+
+// ExperienceConfig 保存 L1 经验库的原始 YAML 字段；校验与默认值由 experience 包负责。
+type ExperienceConfig struct {
+	Mode           string `mapstructure:"mode"`
+	Dir            string `mapstructure:"dir"`
+	RetentionDays  int    `mapstructure:"retentionDays"`
+	TopK           int    `mapstructure:"topK"`
+	MaxPromptBytes int    `mapstructure:"maxPromptBytes"`
+	ProjectID      string `mapstructure:"projectId"`
+}
+
+type EvolutionConfig struct {
+	Mode               string              `mapstructure:"mode"`
+	TrustedRunnerIDs   []string            `mapstructure:"trustedRunnerIds"`
+	TrustedVerifierIDs []string            `mapstructure:"trustedVerifierIds"`
+	Gate               EvolutionGateConfig `mapstructure:"gate"`
+}
+
+type EvolutionGateConfig struct {
+	MinCases          int     `mapstructure:"minCases"`
+	EpisodesPerCase   int     `mapstructure:"episodesPerCase"`
+	MinSuccessDelta   float64 `mapstructure:"minSuccessDelta"`
+	Confidence        float64 `mapstructure:"confidence"`
+	BootstrapSamples  int     `mapstructure:"bootstrapSamples"`
+	MaxTokenRatio     float64 `mapstructure:"maxTokenRatio"`
+	MaxWallTimeRatio  float64 `mapstructure:"maxWallTimeRatio"`
+	MaxToolCallsRatio float64 `mapstructure:"maxToolCallsRatio"`
 }
 
 // SessionConfig 会话持久化配置

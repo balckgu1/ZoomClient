@@ -7,6 +7,7 @@ import (
 	"zoomClient/compact"
 	"zoomClient/ctxinsight"
 	"zoomClient/emitter"
+	"zoomClient/experience"
 	"zoomClient/fsm"
 	"zoomClient/hook"
 	"zoomClient/memory"
@@ -43,6 +44,10 @@ type AgentSession struct {
 	cachedTitle     string               // 缓存的会话标题，避免每帧读磁盘
 	MemoryExtractor *memory.Extractor    // per-turn 同步记忆抽取器（nil 表示功能关闭）
 	CtxRecorder     *ctxinsight.Recorder // 上下文洞察折叠器（nil 时所有记录入口为 no-op）
+
+	Experience          *experience.Service // L1 经验库服务（nil 表示未启用或初始化失败）
+	ExperienceProjectID string              // 已解析的 L1 项目 ID
+	PolicyVersion       string              // 稳定的 L1 策略版本标识
 }
 
 // SwitchModel 热切换到指定模型预设，保留对话历史。

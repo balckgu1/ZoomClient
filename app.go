@@ -41,6 +41,23 @@ func appFatal(msg string) {
 	logger.Log.Fatal(msg)
 }
 
+const startupSkillLoadFailedCategory = "skill_load_failed"
+
+func loadStartupSkillRegistry(log *zap.Logger, dirs []string) *skills.SkillRegistry {
+	registry, err := skills.NewSkillRegistryMulti(dirs)
+	if err == nil {
+		return registry
+	}
+	if log != nil {
+		log.Warn(
+			"skill load failed",
+			zap.String("category", startupSkillLoadFailedCategory),
+		)
+	}
+	registry, _ = skills.NewSkillRegistry("")
+	return registry
+}
+
 // runApp 按 flags 装配并运行整个 agent 应用，ctx 取消时优雅退出。
 func runApp(ctx context.Context, flags cliFlags) {
 	// 初始化日志：桌面端写入用户可写数据目录，避免 cwd 无写权限导致启动失败
@@ -118,6 +135,7 @@ func runApp(ctx context.Context, flags cliFlags) {
 			return
 		}
 	}
+	expService, expProjectID := initializeExperienceService(workDir, cfg.Experience)
 
 	toolCtx := &tools.ToolContext{
 		WorkPath:           workDir,
@@ -141,17 +159,9 @@ func runApp(ctx context.Context, flags cliFlags) {
 		toolCtx.UserAsker = &tools.StdinUserAsker{}
 	}
 
-	// 加载skill（支持个人级 + 项目级多目录，后者覆盖前者同名 skill）
-	skillregistry, err := skills.NewSkillRegistryMulti(cfg.Skills.ResolveDirs())
-	if err != nil {
-		log.Warn("Load skills failed, continue with empty registry", zap.Error(err))
-		skillregistry, _ = skills.NewSkillRegistry("")
-	}
-
-	// 构建系统提示词流水线
-	promptBuilder := prompt.NewSystemPromptBuilder(skillregistry, cfg.Memory.Dir, modelname, toolCtx.WorkPath)
-	pipeline := prompt.NewPipeline(promptBuilder)
-	log.Info("MessagePipeline initialized")
+	// 加载基础 skill（支持个人级 + 项目级多目录，后者覆盖前者同名 skill）
+	baseSkillDirs := cfg.Skills.ResolveDirs()
+	baseSkillRegistry := loadStartupSkillRegistry(log, baseSkillDirs)
 
 	// 初始化会话状态
 	state := &fsm.State{Messages: []clients.Message{}, TurnCount: 0}
@@ -165,8 +175,46 @@ func runApp(ctx context.Context, flags cliFlags) {
 	)
 
 	// 注册工具与子代理
-	registry, todoManager, compactManager := initTools(cfg, client, modelname, skillregistry, toolCtx, state, permitMgr)
+	registry, todoManager, compactManager := initTools(cfg, client, modelname, baseSkillRegistry, toolCtx, state, permitMgr)
 	registry.SetPermissionDecider(permitMgr.Decide)
+
+	var selectedModelPreset *model.Preset
+	if modelRegistry != nil {
+		selectedModelPreset = modelRegistry.Get(flags.ModelType)
+	}
+	source := &evolutionBaseAssetSource{
+		skillRegistry: baseSkillRegistry,
+		toolRegistry:  registry,
+		permitManager: permitMgr,
+		preset:        selectedModelPreset,
+	}
+	snapshot, snapshotValid := prepareEvolutionRuntime(ctx, cfg.Experience, cfg.Evolution, evolutionRuntimeDeps{
+		WorkspaceDir:        workDir,
+		Experience:          expService,
+		ExperienceProjectID: expProjectID,
+		BaseAssets:          source,
+	})
+	finalSkillRegistry, policyVersion := applyEvolutionRuntime(
+		baseSkillDirs,
+		baseSkillRegistry,
+		nil,
+		snapshot,
+		snapshotValid,
+	)
+
+	// 构建系统提示词流水线
+	promptBuilder := prompt.NewSystemPromptBuilder(finalSkillRegistry, cfg.Memory.Dir, modelname, toolCtx.WorkPath)
+	pipeline := prompt.NewPipeline(promptBuilder)
+	if snapshotValid && policyVersion != experiencePolicyVersion {
+		promptBuilder.SetEvolutionGuidance(
+			snapshot.VersionID,
+			snapshot.PromptAssetSHA256,
+			snapshot.PromptGuidance,
+		)
+	}
+	log.Info("MessagePipeline initialized")
+
+	registry.Register(skills.NewLoadSkillTool(finalSkillRegistry))
 
 	// 钩子系统
 	hookRunner, metricsFile := initHookRunner(cfg)
@@ -189,7 +237,7 @@ func runApp(ctx context.Context, flags cliFlags) {
 		Pipeline:       pipeline,
 		Registry:       registry,
 		ToolCtx:        toolCtx,
-		SkillRegistry:  skillregistry,
+		SkillRegistry:  finalSkillRegistry,
 		TodoManager:    todoManager,
 		CompactManager: compactManager,
 		HookRunner:     hookRunner,
@@ -198,6 +246,10 @@ func runApp(ctx context.Context, flags cliFlags) {
 		Temperature:    0.7,
 		ReasonLevel:    "high",
 		CtxRecorder:    ctxinsight.New(cfg.Compact.ContextLimit, modelname),
+
+		Experience:          expService,
+		ExperienceProjectID: expProjectID,
+		PolicyVersion:       policyVersion,
 	}
 
 	// Per-turn 同步增量记忆抽取器：回合结束时内联阻塞执行，跑完才结束该轮

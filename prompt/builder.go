@@ -7,11 +7,12 @@ import (
 
 // SystemPromptBuilder 系统提示词构建器
 type SystemPromptBuilder struct {
-	skillRegistry *skills.SkillRegistry
-	memoryDir     string
-	model         string
-	workDir       string
-	profile       string
+	skillRegistry     *skills.SkillRegistry
+	memoryDir         string
+	model             string
+	workDir           string
+	profile           string
+	evolutionGuidance *evolutionGuidanceState
 }
 
 // NewSystemPromptBuilder 构造 Builder，通过构造函数注入所有外部依赖。
@@ -32,6 +33,7 @@ func (b *SystemPromptBuilder) Build() string {
 		b.buildWorkFlow(),
 		b.buildCommunication(),
 		b.buildToolProtocol(),
+		b.buildEvolutionGuidance(),
 		b.buildSafety(),
 		b.buildSkills(),
 		b.buildMemory(),

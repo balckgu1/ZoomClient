@@ -12,16 +12,14 @@ import (
 	"zoomClient/clients"
 	"zoomClient/compact"
 	"zoomClient/emitter"
+	"zoomClient/evolutionruntime"
 	"zoomClient/fsm"
 	"zoomClient/hook"
 	"zoomClient/logger"
-	"zoomClient/memory"
 	"zoomClient/metrics"
 	"zoomClient/model"
 	"zoomClient/permission"
 	"zoomClient/skills"
-	"zoomClient/subagent"
-	"zoomClient/task"
 	"zoomClient/tools"
 	"zoomClient/ui"
 	"zoomClient/utils"
@@ -177,97 +175,15 @@ func presetNames(reg *model.Registry) string {
 func initTools(cfg *utils.Config, client clients.ChatClient, modelname string,
 	skillregistry *skills.SkillRegistry, toolCtx *tools.ToolContext, state *fsm.State,
 	permitMgr *permission.Manager) (*tools.ToolRegister, *tools.TodoManager, *compact.CompactManager) {
-
-	// 日志记录器
-	log := logger.Log
-
-	// 未显式配置时按模型窗口设置压缩阈值，避免 0 导致每轮压缩或阈值过小。
-	cfg.Compact.ContextLimit = compact.ResolveContextLimit(cfg.Compact.ContextLimit, modelname)
-	if cfg.AgentLoop.TodoRoundsThreshold <= 0 {
-		cfg.AgentLoop.TodoRoundsThreshold = 9
-	}
-
-	registry := tools.NewToolRegister()
-
-	// 注册基础工具
-	registry.Register(tools.WriteFileTool{})
-	registry.Register(tools.EditFileTool{})
-	registry.Register(tools.ReadFileTool{})
-	registry.Register(tools.ListDirectory{})
-	registry.Register(tools.RunBashTool{})
-	registry.Register(tools.ProcessOutputTool{})
-	registry.Register(tools.ProcessKillTool{})
-	registry.Register(tools.GlobSearch{})
-	registry.Register(tools.GrepSearch{})
-	registry.Register(tools.WebFetchTool{})
-
-	// 注册结构化提问工具：提问通道已由 main 注入 ToolContext
-	registry.Register(tools.AskUserQuestionTool{})
-
-	// 注册 web_search：未配置 API Key 时不注册，避免向模型暴露不可用的能力
-	if cfg.WebSearch.APIKey != "" {
-		registry.Register(tools.NewWebSearchTool(tools.WebSearchConfig{
-			Provider:   cfg.WebSearch.Provider,
-			APIKey:     cfg.WebSearch.APIKey,
-			BaseURL:    cfg.WebSearch.BaseURL,
-			MaxResults: cfg.WebSearch.MaxResults,
-			Timeout:    time.Duration(cfg.WebSearch.TimeoutSeconds) * time.Second,
-		}))
-		log.Info("web_search enabled", zap.String("provider", cfg.WebSearch.Provider))
-	} else {
-		log.Info("web_search disabled: websearch.api_key is not configured")
-	}
-
-	// 注册 load_skills 工具
-	registry.Register(skills.NewLoadSkillTool(skillregistry))
-
-	// 注册记忆工具
-	registry.Register(memory.NewSaveMemoryTool(cfg.Memory.Dir))
-	registry.Register(memory.NewSearchMemoryTool(cfg.Memory.Dir))
-	registry.Register(memory.NewUpdateMemoryTool(cfg.Memory.Dir))
-	registry.Register(memory.NewDeleteMemoryTool(cfg.Memory.Dir))
-
-	// 实例化并注册待办管理器
-	todoManager := tools.NewTodoManager()
-	registry.Register(todoManager)
-
-	// 实例化并注册任务管理器
-	taskManager := task.NewTaskManager(cfg.Tasks.Dir)
-	registry.Register(task.NewCreateTaskTool(taskManager))
-	registry.Register(task.NewListTasksTool(taskManager))
-	registry.Register(task.NewGetTaskTool(taskManager))
-	registry.Register(task.NewClaimTaskTool(taskManager))
-	registry.Register(task.NewCompleteTaskTool(taskManager))
-
-	// 实例化并注册压缩管理器
-	compactManager := compact.NewCompactManager(compact.DefaultConfig(*cfg), client, modelname)
-	registry.Register(compact.NewCompactTool(compactManager))
-
-	// 创建子代理并注册子任务工具
-	options := map[string]interface{}{
-		"temperature": cfg.Subagent.Temperature,
-	}
-	subAgent := subagent.NewSubAgent(client, modelname, cfg.Subagent.DefaultSystemPrompt, cfg.Subagent.ForkSubtaskPromptPrefix,
-		subagent.BuildSubAgentRegistry(), toolCtx, cfg.Subagent.DefaultMaxTurns, options)
-
-	subAgentRunner := func(prompt string, parentMessages []clients.Message) (string, error) {
-		if parentMessages == nil {
-			return subAgent.Run(prompt)
-		}
-		return subAgent.RunWithFork(prompt, parentMessages)
-	}
-	parentMessagesProvider := func() []clients.Message {
-		return state.Messages
-	}
-	registry.Register(subagent.NewTaskTool(subAgentRunner, parentMessagesProvider))
-
-	// 与子代理的独立注册表共享权限策略
-	if subAgent.Registry != nil {
-		subAgent.Registry.SetPermissionDecider(permitMgr.Decide)
-	}
-
-	log.Info("Registered tool list", zap.Any("tools", registry.GetAllNames()))
-	return registry, todoManager, compactManager
+	return evolutionruntime.BuildToolRegistry(
+		cfg,
+		client,
+		modelname,
+		skillregistry,
+		toolCtx,
+		state,
+		permitMgr,
+	)
 }
 
 // initPermissionManager 根据输出模式创建权限管理器。
@@ -281,12 +197,7 @@ func initPermissionManager(outputMode string, cfg *utils.Config, webSess *web.Se
 		// CLI 模式使用 StdinAsker 进行终端文本交互
 		asker = permission.NewStdinAsker()
 	}
-	return permission.NewManager(
-		permission.Mode(cfg.Permission.Mode),
-		permission.BuildPermissionRules(cfg.Permission.DenyRules),
-		permission.BuildPermissionRules(cfg.Permission.AllowRules),
-		asker,
-	)
+	return evolutionruntime.NewPermissionManager(cfg, asker)
 }
 
 // defaultMetricsPath 指标 JSONL 默认输出路径

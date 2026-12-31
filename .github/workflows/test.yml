@@ -31,7 +31,7 @@ jobs:
       - name: Setting go env
         uses: actions/setup-go@v7
         with:
-          go-version: "1.26"
+          go-version-file: go.mod
           cache: true
 
       - name: Run unit test
@@ -44,20 +44,24 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          # 直接基于本地 Git 基线比较，避免 only-new-issues 对超大 PR
+          # 拉取 GitHub diff 失败后误扫全仓存量问题。
+          fetch-depth: 0
 
       - name: Setting go env
         uses: actions/setup-go@v7
         with:
-          go-version: "1.26"
+          go-version-file: go.mod
           cache: true
 
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.13
-          args: --timeout=5m
-          # 仅检查本次变更引入的新问题；存量历史问题不阻断合并
-          only-new-issues: true
+          args: >-
+            --timeout=5m
+            --new-from-rev=${{ github.event.pull_request.base.sha || github.event.before || 'HEAD~1' }}
 
   # ── 前端类型检查：TypeScript 编译验证 ────────────────────
   frontend-check:

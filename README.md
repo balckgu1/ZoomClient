@@ -171,7 +171,7 @@ The project adopts a layered architecture, from top to bottom: Agent Loop Layer,
 
 ### Prerequisites
 
-- **Go 1.25+**
+- **Go 1.26+**
 - **Node.js 22+ with npm** (only needed to build the Web UI)
 - (Optional for Ollama) a local Ollama server
 - API keys (set in `config/config.yaml` or environment variables)

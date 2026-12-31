@@ -23,6 +23,20 @@ func NewSkillRegistry(skillsDir string) (*SkillRegistry, error) {
 	return NewSkillRegistryMulti([]string{skillsDir})
 }
 
+func logSkillLoadWarning(category, skillName string) {
+	if logger.Log == nil {
+		return
+	}
+	switch category {
+	case "symlink_skipped", "parse_failed", "vetting_blocked", "name_conflict":
+	default:
+		category = "internal_error"
+	}
+	logger.Log.Warn("skill load warning",
+		zap.String("category", category),
+		zap.String("skill_name", sanitizeNameForPrompt(skillName)))
+}
+
 // NewSkillRegistryMulti 按顺序扫描多个 skillsDir 并合并为同一注册表。
 func NewSkillRegistryMulti(skillsDirs []string) (*SkillRegistry, error) {
 	reg := &SkillRegistry{
@@ -68,10 +82,7 @@ func (r *SkillRegistry) walkFunc(path string, d os.DirEntry, err error) error {
 	// 以「SKILL.md」的名字软链进来，其内容会被当成 skill 正文注入模型上下文，
 	// 等于给攻击者开了一条「借 skill 读取敏感文件」的通道。
 	if d.Type()&os.ModeSymlink != 0 {
-		if logger.Log != nil {
-			logger.Log.Warn("Skip symlinked SKILL.md (directory injection guard)",
-				zap.String("skill_file", path))
-		}
+		logSkillLoadWarning("symlink_skipped", "")
 		return nil
 	}
 
@@ -84,18 +95,13 @@ func (r *SkillRegistry) walkFunc(path string, d os.DirEntry, err error) error {
 	skillDoc, parseErr := r.parseSkillFile(path)
 	// 跳过无法解析的 skill.md
 	if parseErr != nil {
-		log := logger.Log
-		log.Warn("The skill.md format is incorrect or corrupted", zap.String("skill_file", d.Name()), zap.Error(parseErr))
+		logSkillLoadWarning("parse_failed", "")
 		return nil
 	}
 
 	// 静态flag扫描的 block 级拦截：命中高危的 skill 直接拒绝注册
 	if highestSeverity(skillDoc.VetFlags) == FlagBlock {
-		log := logger.Log
-		log.Warn("Skill blocked by security vetting policy",
-			zap.String("skill_name", skillDoc.Manifest.Name),
-			zap.String("skill_file", path),
-			zap.Any("flags", skillDoc.VetFlags))
+		logSkillLoadWarning("vetting_blocked", skillDoc.Manifest.Name)
 		return nil // 不注册该 skill，其余 skill 继续加载
 	}
 
@@ -103,10 +109,7 @@ func (r *SkillRegistry) walkFunc(path string, d os.DirEntry, err error) error {
 	existing, _ := r.skills[skillDoc.Manifest.Name]
 	// 有冲突的skill，覆写并记录日志
 	if existing != nil {
-		log := logger.Log
-		log.Warn("Skill name conflict, overwriting", zap.String("skill_name", skillDoc.Manifest.Name),
-			zap.String("existing_path", existing.Path),
-			zap.String("new_path", path))
+		logSkillLoadWarning("name_conflict", skillDoc.Manifest.Name)
 	}
 	r.skills[skillDoc.Manifest.Name] = skillDoc
 	return nil

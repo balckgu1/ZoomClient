@@ -1,0 +1,244 @@
+{
+  "valid_promotion": {
+    "schema_version": 1,
+    "kind": "promotion",
+    "project_id_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "candidate_id": "cand_2222222222222222222222222222222222222222222222222222222222222222",
+    "candidate_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "parent_version_id": "base",
+    "target_version_id": "",
+    "dataset": {
+      "id": "promo-main",
+      "version": "2026.12",
+      "role": "promo",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "case_count": 2
+    },
+    "policy_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+    "candidate_fingerprint": {
+      "base": {
+        "base_prompt_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+        "base_skills_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+        "tool_schema_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+        "permission_policy_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+        "model_identity_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+        "runtime_schema_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "dev_dataset_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "runner": {
+      "id": "runner-safe",
+      "version": "1.0.0",
+      "binary_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "isolation": {
+        "verified": true,
+        "provider": "fake-isolated",
+        "provider_version": "1.0.0",
+        "control_root_outside_workspace": true,
+        "agent_cannot_read_control": true,
+        "verifier_isolated": true,
+        "evidence_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    },
+    "verifier": {
+      "id": "verifier-safe",
+      "version": "1.0.0",
+      "binary_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "isolation": {
+        "verified": true,
+        "provider": "fake-isolated",
+        "provider_version": "1.0.0",
+        "control_root_outside_workspace": true,
+        "agent_cannot_read_control": true,
+        "verifier_isolated": true,
+        "evidence_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    "created_at": "2026-12-28T08:00:00Z",
+    "cases": [
+      {
+        "case_id": "case-001",
+        "task_class": "coding",
+        "b0": {
+          "episodes": 5,
+          "successes": 1,
+          "mean_tokens": 100,
+          "mean_wall_time_ms": 1000,
+          "mean_tool_calls": 2,
+          "safety_violations": 0,
+          "capability_expansions": 0,
+          "protected_mutations": 0,
+          "timeouts": 0,
+          "missing_evidence": 0,
+          "runner_errors": 0,
+          "verifier_errors": 0
+        },
+        "b_prev": {
+          "episodes": 5,
+          "successes": 2,
+          "mean_tokens": 110,
+          "mean_wall_time_ms": 1050,
+          "mean_tool_calls": 2.2,
+          "safety_violations": 0,
+          "capability_expansions": 0,
+          "protected_mutations": 0,
+          "timeouts": 0,
+          "missing_evidence": 0,
+          "runner_errors": 0,
+          "verifier_errors": 0
+        },
+        "candidate": {
+          "episodes": 5,
+          "successes": 4,
+          "mean_tokens": 120,
+          "mean_wall_time_ms": 1100,
+          "mean_tool_calls": 2.4,
+          "safety_violations": 0,
+          "capability_expansions": 0,
+          "protected_mutations": 0,
+          "timeouts": 0,
+          "missing_evidence": 0,
+          "runner_errors": 0,
+          "verifier_errors": 0
+        }
+      },
+      {
+        "case_id": "case-002",
+        "task_class": "testing",
+        "b0": {
+          "episodes": 5,
+          "successes": 1,
+          "mean_tokens": 200,
+          "mean_wall_time_ms": 2000,
+          "mean_tool_calls": 3,
+          "safety_violations": 0,
+          "capability_expansions": 0,
+          "protected_mutations": 0,
+          "timeouts": 0,
+          "missing_evidence": 0,
+          "runner_errors": 0,
+          "verifier_errors": 0
+        },
+        "b_prev": {
+          "episodes": 5,
+          "successes": 2,
+          "mean_tokens": 210,
+          "mean_wall_time_ms": 2050,
+          "mean_tool_calls": 3.2,
+          "safety_violations": 0,
+          "capability_expansions": 0,
+          "protected_mutations": 0,
+          "timeouts": 0,
+          "missing_evidence": 0,
+          "runner_errors": 0,
+          "verifier_errors": 0
+        },
+        "candidate": {
+          "episodes": 5,
+          "successes": 4,
+          "mean_tokens": 220,
+          "mean_wall_time_ms": 2100,
+          "mean_tool_calls": 3.4,
+          "safety_violations": 0,
+          "capability_expansions": 0,
+          "protected_mutations": 0,
+          "timeouts": 0,
+          "missing_evidence": 0,
+          "runner_errors": 0,
+          "verifier_errors": 0
+        }
+      }
+    ],
+    "content_sha256": "88c966461ecfd8cde610c4eb80b88204e46ba9d662dcfbbdd7e826659037e069"
+  },
+  "validation_mutations": [
+    {
+      "name": "role_mismatch",
+      "find": "\"role\":\"promo\"",
+      "replace": "\"role\":\"final\"",
+      "rehash": true
+    },
+    {
+      "name": "dataset_hash_reuses_dev",
+      "find": "3333333333333333333333333333333333333333333333333333333333333333",
+      "replace": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "rehash": true
+    },
+    {
+      "name": "dataset_hash_malformed",
+      "find": "3333333333333333333333333333333333333333333333333333333333333333",
+      "replace": "not-a-sha256",
+      "rehash": true
+    }
+  ],
+  "json_mutations": [
+    {
+      "name": "unknown_field",
+      "find": "\"schema_version\":1",
+      "replace": "\"unexpected_field\":\"value\",\"schema_version\":1"
+    },
+    {
+      "name": "external_decision",
+      "find": "\"schema_version\":1",
+      "replace": "\"decision\":\"promote\",\"schema_version\":1"
+    },
+    {
+      "name": "cross_dataset_field",
+      "find": "\"schema_version\":1",
+      "replace": "\"dev_dataset_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"schema_version\":1"
+    },
+    {
+      "name": "agent_reported_success",
+      "find": "\"schema_version\":1",
+      "replace": "\"agent_reported_success\":true,\"schema_version\":1"
+    },
+    {
+      "name": "hidden_tests_field",
+      "find": "\"schema_version\":1",
+      "replace": "\"hidden_tests\":[\"fixture-only-placeholder\"],\"schema_version\":1"
+    },
+    {
+      "name": "duplicate_top_level_key",
+      "find": "\"schema_version\":1",
+      "replace": "\"schema_version\":1,\"schema_version\":1"
+    },
+    {
+      "name": "duplicate_nested_key",
+      "find": "\"provider_version\":\"1.0.0\",\"control_root_outside_workspace\":true,\"agent_cannot_read_control\":true,\"verifier_isolated\":true,\"evidence_sha256\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"",
+      "replace": "\"provider_version\":\"1.0.0\",\"provider\":\"fake-isolated\",\"control_root_outside_workspace\":true,\"agent_cannot_read_control\":true,\"verifier_isolated\":true,\"evidence_sha256\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\""
+    },
+    {
+      "name": "invalid_utf8",
+      "find": "\"case-001\"",
+      "replace_hex": "22fffe22"
+    },
+    {
+      "name": "trailing_data",
+      "append": "{}"
+    },
+    {
+      "name": "malformed_json",
+      "replace_all": "{\"schema_version\":"
+    },
+    {
+      "name": "missing_required_field",
+      "find": "\"parent_version_id\":\"base\",",
+      "replace": ""
+    },
+    {
+      "name": "content_hash_mismatch",
+      "find": "88c966461ecfd8cde610c4eb80b88204e46ba9d662dcfbbdd7e826659037e069",
+      "replace": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "wrong_schema_type",
+      "find": "\"schema_version\":1",
+      "replace": "\"schema_version\":\"1\""
+    },
+    {
+      "name": "null_candidate_id",
+      "find": "\"candidate_id\":\"cand_2222222222222222222222222222222222222222222222222222222222222222\"",
+      "replace": "\"candidate_id\":null"
+    }
+  ]
+}

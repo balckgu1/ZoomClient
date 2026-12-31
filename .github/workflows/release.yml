@@ -41,7 +41,7 @@ jobs:
       - name: Setting go env
         uses: actions/setup-go@v7
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
           cache: true
 
       # 读取 .goreleaser.yml：交叉编译 Windows amd64、打包 zip、生成校验和与 changelog

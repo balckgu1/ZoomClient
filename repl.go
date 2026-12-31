@@ -191,6 +191,7 @@ func runWebREPL(ctx context.Context, s *AgentSession, webSess *web.Session, webP
 				// 追加用户消息到会话消息中
 				s.CtxRecorder.RecordUserMessage(cmd.Message)
 				s.State.Messages = append(s.State.Messages, clients.Message{Role: "user", Content: cmd.Message})
+				prepareExperienceReminder(ctx, s, cmd.Message)
 				// 为本轮生成创建一个新的停止通道（随每轮重建，避免残留关闭状态误伤新回合）
 				stopCh := webSess.NewStopCh()
 				agentLoop(s, stopCh)
@@ -337,6 +338,7 @@ func runCLIREPL(s *AgentSession, view *ui.Renderer) {
 		// 追加用户消息并运行 agentLoop
 		s.CtxRecorder.RecordUserMessage(input)
 		s.State.Messages = append(s.State.Messages, clients.Message{Role: "user", Content: input})
+		prepareExperienceReminder(context.Background(), s, input)
 		agentLoop(s, nil)
 		// 每轮结束后同步执行记忆抽取（阻塞），随后补发 done（api/Tauri 模式需要真实 done 事件）
 		s.runMemoryExtraction(true)

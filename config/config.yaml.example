@@ -2,6 +2,30 @@
 # -m <名称> 选择启动使用的预设，默认 openai。
 # API Key 请写成 ${变量名}，真实值放环境变量或 ~/.zoomclient/credentials.yaml 的 refs 段。
 
+# L1 experience library config (default off: zero side effects)
+experience:
+  mode: "off"
+  dir: ""
+  retentionDays: 30
+  topK: 3
+  maxPromptBytes: 2048
+  projectId: ""
+
+# L1 evolution config (default disabled)
+evolution:
+  mode: "disabled"
+  trustedRunnerIds: []
+  trustedVerifierIds: []
+  gate:
+    minCases: 50
+    episodesPerCase: 5
+    minSuccessDelta: 0.05
+    confidence: 0.95
+    bootstrapSamples: 1000
+    maxTokenRatio: 1.25
+    maxWallTimeRatio: 1.50
+    maxToolCallsRatio: 1.25
+
 # subagent config
 subagent:
   defaultMaxTurns: 20
